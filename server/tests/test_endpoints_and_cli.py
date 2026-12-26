@@ -366,3 +366,227 @@ def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):
         == 0
     )
     assert invoked[1] == ["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]
+
+
+def test_find_config_path_dev_and_frozen(tmp_path: Path, monkeypatch):
+    from vergil_server.config import find_config_path
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+
+    monkeypatch.delenv("VERGIL_CONFIG", raising=False)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.chdir(work_dir)
+
+    # 1. No ./config.yaml -> defaults to ~/.vergil/config.yaml and creates ~/.vergil/
+    resolved = find_config_path(None)
+    assert resolved == fake_home / ".vergil" / "config.yaml"
+    assert (fake_home / ".vergil").is_dir()
+
+    # 2. Frozen mode with no ./config.yaml -> ~/.vergil/config.yaml
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    assert find_config_path(None) == fake_home / ".vergil" / "config.yaml"
+
+    # 3. Developer mode: ./config.yaml exists in cwd -> uses ./config.yaml
+    monkeypatch.setattr("sys.frozen", False, raising=False)
+    cwd_cfg = work_dir / "config.yaml"
+    cwd_cfg.write_text("server:\n  port: 8787\n", encoding="utf-8")
+    assert find_config_path(None) == cwd_cfg
+
+    # 4. Explicit --config always takes precedence
+    explicit_cfg = tmp_path / "custom.yaml"
+    assert find_config_path(str(explicit_cfg)) == explicit_cfg
+
+
+def test_tailscale_locator_and_funnel_url_extraction(tmp_path: Path):
+    # Found via PATH first
+    assert (
+        cli.find_tailscale_executable(
+            which_fn=lambda name: "/usr/bin/tailscale" if name == "tailscale" else None,
+            standard_paths=[],
+        )
+        == "/usr/bin/tailscale"
+    )
+
+    # Fallback to explicit Windows install path when not in PATH
+    fake_ts = tmp_path / "Program Files" / "Tailscale" / "tailscale.exe"
+    fake_ts.parent.mkdir(parents=True)
+    fake_ts.write_text("stub", encoding="utf-8")
+    assert (
+        cli.find_tailscale_executable(
+            which_fn=lambda _: None,
+            standard_paths=[tmp_path / "missing.exe", fake_ts],
+        )
+        == str(fake_ts)
+    )
+
+    # Missing everywhere
+    assert (
+        cli.find_tailscale_executable(
+            which_fn=lambda _: None,
+            standard_paths=[tmp_path / "nope.exe"],
+        )
+        is None
+    )
+
+    # Funnel enablement URL extraction
+    sample_output = (
+        "Funnel is not enabled on your tailnet.\n"
+        "To enable, visit:\n"
+        "  https://login.tailscale.com/f/funnel?node=n1234567890.\n"
+    )
+    assert (
+        cli.extract_tailscale_action_url(sample_output)
+        == "https://login.tailscale.com/f/funnel?node=n1234567890"
+    )
+    assert cli.extract_tailscale_action_url("Available on the internet") is None
+
+    # DNSName extraction strips trailing dot
+    assert (
+        cli.extract_tailscale_dns_url({"Self": {"DNSName": "demo-host.example.ts.net."}})
+        == "https://demo-host.example.ts.net"
+    )
+    assert cli.extract_tailscale_dns_url({"Self": {}}) is None
+
+
+def test_frozen_service_install_and_uninstall_vbs(tmp_path: Path, monkeypatch):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("server:\n  port: 8787\n", encoding="utf-8")
+    vbs_path = tmp_path / ".vergil" / "start-vergil.vbs"
+    fake_exe = tmp_path / "vergil.exe"
+    fake_exe.write_text("stub", encoding="utf-8")
+
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(fake_exe))
+
+    invoked: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        invoked.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
+
+    rc_install = cli.cmd_service(
+        argparse.Namespace(service_action="install", config=str(cfg_path)),
+        platform="win32",
+        runner=fake_run,
+        vbs_path=vbs_path,
+    )
+    assert rc_install == 0
+    assert vbs_path.is_file()
+
+    vbs_text = vbs_path.read_text(encoding="ascii")
+    assert str(fake_exe.resolve(strict=False)) in vbs_text
+    assert str(cfg_path.resolve(strict=False)) in vbs_text
+    assert " run --config " in vbs_text
+    assert "WshShell.Run cmd, 0, False" in vbs_text
+
+    tr_idx = invoked[0].index("/TR") + 1
+    assert invoked[0][tr_idx].startswith("wscript.exe //nologo ")
+    assert str(vbs_path.resolve(strict=False)) in invoked[0][tr_idx]
+
+    rc_uninstall = cli.cmd_service(
+        argparse.Namespace(service_action="uninstall", config=str(cfg_path)),
+        platform="win32",
+        runner=fake_run,
+        vbs_path=vbs_path,
+    )
+    assert rc_uninstall == 0
+    assert invoked[1] == ["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]
+    assert not vbs_path.exists()
+
+
+def test_local_qr_html_generation_and_browser_flag(tmp_path: Path):
+    url = "https://demo-host.example.ts.net"
+    token = "a" * 64
+    html_text = cli.build_qr_html(url, token)
+
+    assert "<svg" in html_text
+    assert url in html_text
+    # Zero external network assets (no external scripts, stylesheets, or images)
+    assert "<script" not in html_text.lower()
+    assert "<link" not in html_text.lower()
+    assert 'src="http' not in html_text.lower()
+    assert 'href="http' not in html_text.lower()
+
+    html_file = cli.write_qr_html_file(url, token, directory=tmp_path)
+    assert html_file.is_file()
+    assert html_file.suffix == ".html"
+
+    opened: list[str] = []
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"server:\n  public_url: '{url}'\n  auth_token: '{token}'\n",
+        encoding="utf-8",
+    )
+    rc = cli.cmd_qr(
+        argparse.Namespace(config=str(cfg_path), browser=True),
+        browser_opener=lambda target: opened.append(target),
+    )
+    assert rc == 0
+    assert len(opened) == 1
+    assert opened[0].startswith("file://")
+    assert opened[0].endswith(".html")
+
+
+def test_guided_setup_wizard_funnel_retry_and_auto_start(tmp_path: Path):
+    cfg_path = tmp_path / "config.yaml"
+    projects_dir = tmp_path / "Projects"
+    projects_dir.mkdir()
+
+    funnel_calls = {"count": 0}
+    opened_urls: list[str] = []
+    popens: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        if cmd[1:3] == ["status", "--json"]:
+            payload = {
+                "BackendState": "Running",
+                "Self": {"DNSName": "demo-workstation.tailnet.ts.net."},
+            }
+            return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+        if cmd[1:3] == ["funnel", "--bg"]:
+            funnel_calls["count"] += 1
+            if funnel_calls["count"] == 1:
+                return SimpleNamespace(
+                    returncode=1,
+                    stdout="",
+                    stderr="Enable Funnel at https://login.tailscale.com/f/funnel?node=xyz999",
+                )
+            return SimpleNamespace(returncode=0, stdout="Available on the internet", stderr="")
+        if cmd[0] == "schtasks":
+            return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    answers = iter(
+        [
+            "",  # press Enter after clicking Enable in browser
+            str(projects_dir),  # projects root
+            "e",  # allow_remote_stop
+            "e",  # install Windows auto-start service
+        ]
+    )
+
+    rc = cli.cmd_setup(
+        argparse.Namespace(config=str(cfg_path), force=True, port=8787),
+        input_fn=lambda _: next(answers),
+        runner=fake_run,
+        popen_fn=lambda cmd, **kwargs: popens.append(cmd),
+        browser_opener=lambda url: opened_urls.append(url),
+        sleep_fn=lambda _: None,
+        platform="win32",
+        tailscale_locator=lambda: r"C:\Program Files\Tailscale\tailscale.exe",
+    )
+    assert rc == 0
+    assert funnel_calls["count"] == 2
+    assert opened_urls[0] == "https://login.tailscale.com/f/funnel?node=xyz999"
+    assert opened_urls[1].startswith("file://") and opened_urls[1].endswith(".html")
+    assert len(popens) == 1
+
+    loaded = load_config(cfg_path)
+    assert loaded.server.public_url == "https://demo-workstation.tailnet.ts.net"
+    assert len(loaded.server.auth_token) == 64
+    assert loaded.server.allow_remote_stop is True
+    assert loaded.watch_roots == [projects_dir.resolve()]
+

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -115,8 +116,31 @@ def _expand_path(raw: str | Path) -> Path:
     return Path(expanded).expanduser()
 
 
-def find_config_path(explicit: str | Path | None = None) -> Path:
-    """Locate config.yaml using explicit path, env var, cwd, repo root, or ~/.vergil."""
+def is_frozen() -> bool:
+    """Return True when running from a PyInstaller frozen executable."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def default_user_config_path(*, create_dir: bool = True) -> Path:
+    """Return ~/.vergil/config.yaml, optionally creating ~/.vergil/."""
+    vergil_dir = Path.home() / ".vergil"
+    if create_dir:
+        vergil_dir.mkdir(parents=True, exist_ok=True)
+    return vergil_dir / "config.yaml"
+
+
+def find_config_path(
+    explicit: str | Path | None = None,
+    *,
+    create_dir: bool = True,
+) -> Path:
+    """Locate config.yaml for both developer mode and frozen PyInstaller executables.
+
+    Resolution order when ``explicit`` is None:
+    1. ``VERGIL_CONFIG`` environment variable, if set.
+    2. ``./config.yaml`` in the current working directory if it exists (developer mode).
+    3. Otherwise, ``~/.vergil/config.yaml`` (creating ``~/.vergil/`` if needed).
+    """
     if explicit is not None:
         return _expand_path(explicit)
 
@@ -124,15 +148,11 @@ def find_config_path(explicit: str | Path | None = None) -> Path:
     if env_path:
         return _expand_path(env_path)
 
-    candidates = [
-        Path.cwd() / "config.yaml",
-        Path.cwd().parent / "config.yaml",
-        Path.home() / ".vergil" / "config.yaml",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return candidates[0]
+    cwd_candidate = Path.cwd() / "config.yaml"
+    if cwd_candidate.is_file():
+        return cwd_candidate
+
+    return default_user_config_path(create_dir=create_dir)
 
 
 def _require_bool(value: Any, field_name: str) -> bool:
@@ -372,7 +392,7 @@ def load_config(path: str | Path | None = None) -> VergilConfig:
     resolved_path = find_config_path(path)
     if not resolved_path.is_file():
         raise ConfigError(
-            f"Configuration file not found: {resolved_path}. Run `vergil init` to create one."
+            f"Configuration file not found: {resolved_path}. Run `vergil setup` or `vergil init` to create one."
         )
     try:
         raw_text = resolved_path.read_text(encoding="utf-8-sig")

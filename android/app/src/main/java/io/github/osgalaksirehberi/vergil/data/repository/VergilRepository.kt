@@ -44,12 +44,17 @@ data class ConnectionTestResult(
     val errorMessage: String? = null,
 )
 
+interface StatsDataSource {
+    suspend fun getCachedStats(range: StatsRange): Pair<StatsResponse, Long>?
+    suspend fun fetchStats(range: StatsRange): StatsLoadResult
+}
+
 class VergilRepository(
     private val appContext: Context,
     private val apiClient: VergilApiClient,
     private val preferences: VergilPreferences,
     private val json: Json = VergilJson.instance,
-) {
+) : StatsDataSource {
     val settingsFlow: Flow<VergilSettings> = preferences.settingsFlow
 
     suspend fun getSettings(): VergilSettings = preferences.getSettings()
@@ -81,7 +86,7 @@ class VergilRepository(
         return decoded to cached.savedAtMs
     }
 
-    suspend fun getCachedStats(range: StatsRange): Pair<StatsResponse, Long>? {
+    override suspend fun getCachedStats(range: StatsRange): Pair<StatsResponse, Long>? {
         val cached = preferences.getCachedStats(range) ?: return null
         val decoded = runCatching {
             json.decodeFromString<StatsResponse>(cached.json)
@@ -192,7 +197,7 @@ class VergilRepository(
         return result
     }
 
-    suspend fun fetchStats(range: StatsRange): StatsLoadResult {
+    override suspend fun fetchStats(range: StatsRange): StatsLoadResult {
         val settings = preferences.getSettings()
         if (!settings.isConfigured) {
             return StatsLoadResult(

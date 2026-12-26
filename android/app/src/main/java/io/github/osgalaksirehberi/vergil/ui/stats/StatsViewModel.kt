@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.osgalaksirehberi.vergil.data.model.StatsCard
 import io.github.osgalaksirehberi.vergil.data.model.StatsRange
+import io.github.osgalaksirehberi.vergil.data.repository.StatsDataSource
 import io.github.osgalaksirehberi.vergil.data.repository.VergilRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,57 +28,91 @@ data class StatsUiState(
 )
 
 class StatsViewModel(
-    private val repository: VergilRepository,
+    private val dataSource: StatsDataSource,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StatsUiState())
     val uiState: StateFlow<StatsUiState> = _uiState.asStateFlow()
 
+    private var fetchJob: Job? = null
+
     init {
-        loadRange(StatsRange.ALL, isPullRefresh = false)
+        loadRange(StatsRange.ALL, isPullRefresh = false, isRangeSwitch = true)
     }
 
     fun selectRange(range: StatsRange) {
-        if (range == _uiState.value.selectedRange && _uiState.value.cards.isNotEmpty()) return
-        _uiState.update { it.copy(selectedRange = range) }
-        loadRange(range, isPullRefresh = false)
+        val current = _uiState.value
+        if (range == current.selectedRange && current.cards.isNotEmpty() && !current.isLoading) {
+            return
+        }
+        val isSwitch = range != current.selectedRange
+        loadRange(range, isPullRefresh = false, isRangeSwitch = isSwitch)
     }
 
     fun refresh(isPullRefresh: Boolean = false) {
-        loadRange(_uiState.value.selectedRange, isPullRefresh = isPullRefresh)
+        loadRange(_uiState.value.selectedRange, isPullRefresh = isPullRefresh, isRangeSwitch = false)
     }
 
-    private fun loadRange(range: StatsRange, isPullRefresh: Boolean) {
-        viewModelScope.launch {
-            // Hydrate cached data for this range first for instant UI feedback
-            val cached = repository.getCachedStats(range)
-            if (cached != null && !isPullRefresh) {
+    private fun loadRange(range: StatsRange, isPullRefresh: Boolean, isRangeSwitch: Boolean) {
+        fetchJob?.cancel()
+        _uiState.update { current ->
+            if (isRangeSwitch) {
+                current.copy(
+                    selectedRange = range,
+                    isLoading = true,
+                    isRefreshing = false,
+                    isFromCache = false,
+                    errorMessage = null,
+                    cards = emptyList(),
+                    note = "",
+                    lastSyncedMs = 0L,
+                )
+            } else {
+                current.copy(
+                    selectedRange = range,
+                    isRefreshing = isPullRefresh,
+                    isLoading = current.cards.isEmpty() && !isPullRefresh,
+                    errorMessage = null,
+                )
+            }
+        }
+
+        fetchJob = viewModelScope.launch {
+            val cached = dataSource.getCachedStats(range)
+            if (_uiState.value.selectedRange != range) return@launch
+
+            if (cached != null) {
                 _uiState.update {
                     it.copy(
                         selectedRange = range,
                         isLoading = false,
+                        isRefreshing = isPullRefresh,
                         isFromCache = true,
                         lastSyncedMs = cached.second,
                         note = cached.first.note,
                         cards = cached.first.cards,
                     )
                 }
-            } else {
+            } else if (isRangeSwitch || !isPullRefresh) {
                 _uiState.update {
                     it.copy(
                         selectedRange = range,
+                        isLoading = !isPullRefresh,
                         isRefreshing = isPullRefresh,
-                        isLoading = it.cards.isEmpty() && !isPullRefresh,
+                        isFromCache = false,
+                        lastSyncedMs = 0L,
+                        note = "",
+                        cards = emptyList(),
                     )
                 }
             }
 
-            val result = repository.fetchStats(range)
-            // Ignore stale coroutine result if user switched range mid-flight
+            val result = dataSource.fetchStats(range)
             if (_uiState.value.selectedRange != range) return@launch
 
             _uiState.update {
                 it.copy(
+                    selectedRange = range,
                     isLoading = false,
                     isRefreshing = false,
                     isOnline = result.isOnline,
@@ -84,8 +120,8 @@ class StatsViewModel(
                     needsConfiguration = result.needsConfiguration,
                     errorMessage = result.errorMessage,
                     lastSyncedMs = result.lastSyncedMs,
-                    note = result.stats?.note ?: it.note,
-                    cards = result.stats?.cards ?: it.cards,
+                    note = result.stats?.note ?: if (isRangeSwitch) "" else it.note,
+                    cards = result.stats?.cards ?: if (isRangeSwitch) emptyList() else it.cards,
                 )
             }
         }

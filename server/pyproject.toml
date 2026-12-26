@@ -17,6 +17,14 @@ dependencies = [
     "pytest>=8.0.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+build = [
+    "pyinstaller>=6.0",
+]
+
 [project.scripts]
 vergil = "vergil_server.cli:main"
 
