@@ -1,0 +1,44 @@
+﻿server:
+  host: "127.0.0.1"
+  port: 8787
+  public_url: "https://your-pc.your-tailnet.ts.net"
+  auth_token: "REPLACE_WITH_VERGIL_INIT"
+  allow_remote_stop: true
+  rate_limit:
+    max_auth_failures: 5
+    lockout_seconds: 900
+
+watch_roots:
+  - "C:/Users/you/Projects"
+
+ignore_dirs:
+  - ".git"
+  - "node_modules"
+  - ".venv"
+  - "_archive"
+
+modules:
+  git: true
+  bmad: true
+  ralph: true
+  agy_usage: true
+  deepseek_balance: true
+  antigravity_stats: true
+
+antigravity_stats:
+  roots:
+    - "~/.gemini/antigravity/brain"
+    - "~/.gemini/antigravity-cli/brain"
+  cache_file: "~/.vergil/stats-cache.json"
+
+deepseek:
+  api_key_env: "DEEPSEEK_API_KEY"
+  usage_ledger_file: "~/.vergil/usage-ledger.jsonl"
+  daily_baseline_file: "~/.vergil/deepseek-daily.json"
+  warn_balance_usd: 1.50
+  danger_balance_usd: 0.50
+
+cache_ttl_seconds:
+  agy_usage: 60
+  deepseek_balance: 300
+  project_scan: 30
