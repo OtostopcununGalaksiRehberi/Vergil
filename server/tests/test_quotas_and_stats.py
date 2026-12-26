@@ -296,9 +296,9 @@ def test_antigravity_dedup_chunks_db_skip_corrupt_line_and_incremental_cache(
     assert rows["Favori Model"] == "gemini-4-neon-high"
     assert rows["Girdi (Uncached)"] == "4.0K"
     assert rows["Cache Read"] == "10.0K"
-    assert rows["Cikti (Output)"] == "2.0K"
+    assert rows["Çıktı (Output)"] == "2.0K"
     assert rows["Read / Write"] == "2.5x"
-    assert rows["1M Cikti / Okuma"] == "7.0x"
+    assert rows["1M Çıktı / Okuma"] == "7.0x"
     assert rows["Toplam"] == "16.0K"
 
     # Second run (even from a brand-new StatsCollector instance!) reuses persistent cache -> 0 parses!

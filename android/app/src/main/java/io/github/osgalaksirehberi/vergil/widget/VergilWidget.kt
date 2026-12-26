@@ -3,6 +3,8 @@ package io.github.osgalaksirehberi.vergil.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,11 +37,15 @@ import androidx.glance.unit.ColorProvider
 import io.github.osgalaksirehberi.vergil.MainActivity
 import io.github.osgalaksirehberi.vergil.R
 import io.github.osgalaksirehberi.vergil.VergilApplication
+import io.github.osgalaksirehberi.vergil.data.local.CachedJson
+import io.github.osgalaksirehberi.vergil.data.local.VergilSettings
 import io.github.osgalaksirehberi.vergil.data.model.OverviewResponse
 import io.github.osgalaksirehberi.vergil.data.model.ProjectState
 import io.github.osgalaksirehberi.vergil.data.model.ProjectSummary
 import io.github.osgalaksirehberi.vergil.util.ProjectSorter
 import io.github.osgalaksirehberi.vergil.util.TimeFormatters
+import kotlinx.coroutines.flow.combine
+import kotlinx.serialization.json.Json
 
 data class VergilWidgetSnapshot(
     val isConfigured: Boolean,
@@ -51,19 +57,43 @@ data class VergilWidgetSnapshot(
 class VergilWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = loadSnapshot(context)
-        provideContent {
-            VergilWidgetContent(
-                context = context,
-                snapshot = snapshot,
+        val app = context.applicationContext as VergilApplication
+        val preferences = app.container.preferences
+        val json = app.container.json
+        val snapshotFlow = combine(
+            preferences.settingsFlow,
+            preferences.cachedOverviewFlow,
+        ) { settings, cached ->
+            buildSnapshot(
+                settings = settings,
+                cached = cached,
+                json = json,
             )
+        }
+
+        provideContent {
+            val snapshot by snapshotFlow.collectAsState(initial = null)
+            val current = snapshot
+            if (current != null) {
+                VergilWidgetContent(
+                    context = context,
+                    snapshot = current,
+                )
+            } else {
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxSize()
+                        .background(ImageProvider(R.drawable.widget_card_bg)),
+                ) {}
+            }
         }
     }
 
-    private suspend fun loadSnapshot(context: Context): VergilWidgetSnapshot {
-        val app = context.applicationContext as VergilApplication
-        val repository = app.container.repository
-        val settings = repository.getSettings()
+    private fun buildSnapshot(
+        settings: VergilSettings,
+        cached: CachedJson?,
+        json: Json,
+    ): VergilWidgetSnapshot {
         if (!settings.isConfigured) {
             return VergilWidgetSnapshot(
                 isConfigured = false,
@@ -73,9 +103,10 @@ class VergilWidget : GlanceAppWidget() {
             )
         }
 
-        val cached: Pair<OverviewResponse, Long>? = repository.getCachedOverview()
-        val overview = cached?.first
-        val savedAtMs = cached?.second ?: 0L
+        val overview = cached?.json?.let { raw ->
+            runCatching { json.decodeFromString<OverviewResponse>(raw) }.getOrNull()
+        }
+        val savedAtMs = cached?.savedAtMs ?: 0L
 
         val selectedProject = overview?.projects?.let { projects ->
             ProjectSorter.selectWidgetProject(
@@ -88,7 +119,7 @@ class VergilWidget : GlanceAppWidget() {
         val quotaLines = overview?.quotas
             ?.filter { it.showInWidget && !it.widgetText.isNullOrBlank() }
             ?.mapNotNull { it.widgetText?.trim() }
-            ?.take(2)
+            ?.take(3)
             .orEmpty()
 
         val updatedAge = if (savedAtMs > 0L) {
@@ -122,14 +153,14 @@ private fun VergilWidgetContent(
     val state = project?.state ?: ProjectState.IDLE
     val dotColor = widgetStateColor(state)
     val pillBgColor = widgetStateBgColor(state)
-    val pillLabel = if (project != null) ProjectState.labelTr(state) else "BOSTA"
+    val pillLabel = if (project != null) ProjectState.labelTr(state) else "BOŞTA"
 
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(ImageProvider(R.drawable.widget_card_bg))
             .clickable(actionStartActivity(openIntent))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically,
     ) {
         // Row 1: status dot + project name + status pill + manual refresh icon button
@@ -139,12 +170,12 @@ private fun VergilWidgetContent(
         ) {
             Box(
                 modifier = GlanceModifier
-                    .size(9.dp)
-                    .cornerRadius(5.dp)
+                    .size(8.dp)
+                    .cornerRadius(4.dp)
                     .background(dotColor),
             ) {}
 
-            Spacer(modifier = GlanceModifier.width(8.dp))
+            Spacer(modifier = GlanceModifier.width(7.dp))
 
             Text(
                 text = when {
@@ -156,36 +187,36 @@ private fun VergilWidgetContent(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(Color(0xFFF1F5F9)),
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                 ),
             )
 
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(5.dp))
 
             Box(
                 modifier = GlanceModifier
                     .cornerRadius(6.dp)
                     .background(pillBgColor)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = pillLabel,
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(dotColor),
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
             }
 
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(5.dp))
 
             Box(
                 modifier = GlanceModifier
-                    .size(28.dp)
-                    .cornerRadius(8.dp)
+                    .size(24.dp)
+                    .cornerRadius(7.dp)
                     .background(Color(0xFF182230))
                     .clickable(actionRunCallback<WidgetRefreshAction>()),
                 contentAlignment = Alignment.Center,
@@ -193,12 +224,12 @@ private fun VergilWidgetContent(
                 Image(
                     provider = ImageProvider(R.drawable.ic_widget_refresh),
                     contentDescription = "Yenile",
-                    modifier = GlanceModifier.size(16.dp),
+                    modifier = GlanceModifier.size(14.dp),
                 )
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(6.dp))
+        Spacer(modifier = GlanceModifier.height(3.dp))
 
         // Row 2: active story + BMAD progress (4/16) + relative last-update age
         Row(
@@ -206,10 +237,10 @@ private fun VergilWidgetContent(
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
             val row2Left = when {
-                !snapshot.isConfigured -> "Ayarlar'dan QR ile eslestirin"
+                !snapshot.isConfigured -> "Ayarlar'dan QR ile eşleştirin"
                 project == null -> "Veri bekleniyor..."
                 else -> buildList {
-                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikaye $it") }
+                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikâye $it") }
                     if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
                         add("${project.bmadDone}/${project.bmadTotal}")
                     }
@@ -228,7 +259,7 @@ private fun VergilWidgetContent(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(Color(0xFF94A3B8)),
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                 ),
             )
@@ -240,39 +271,43 @@ private fun VergilWidgetContent(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(Color(0xFF64748B)),
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                     ),
                 )
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(8.dp))
+        Spacer(modifier = GlanceModifier.height(4.dp))
 
-        // Rows 3-4: server-driven quotas lines filtered by show_in_widget == true using widget_text
+        // Rows 3-5: up to 3 server-driven quota lines filtered by show_in_widget == true
         if (snapshot.quotaLines.isNotEmpty()) {
             snapshot.quotaLines.forEachIndexed { idx, line ->
                 if (idx > 0) {
-                    Spacer(modifier = GlanceModifier.height(3.dp))
+                    Spacer(modifier = GlanceModifier.height(2.dp))
                 }
                 Text(
                     text = line,
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(
-                            if (idx == 0) Color(0xFF60A5FA) else Color(0xFFCBD5E1),
+                            when (idx) {
+                                0 -> Color(0xFF60A5FA)
+                                1 -> Color(0xFFCBD5E1)
+                                else -> Color(0xFF93C5FD)
+                            },
                         ),
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                 )
             }
         } else {
             Text(
-                text = if (snapshot.isConfigured) "Kota verisi yok" else "HTTPS + Bearer guvenli baglanti",
+                text = if (snapshot.isConfigured) "Kota verisi yok" else "HTTPS + Bearer güvenli bağlantı",
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(Color(0xFF64748B)),
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                 ),
             )
         }

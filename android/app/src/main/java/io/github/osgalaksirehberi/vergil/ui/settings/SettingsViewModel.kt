@@ -109,7 +109,7 @@ class SettingsViewModel(
                     it.copy(
                         serverUrl = url,
                         authToken = token,
-                        statusMessage = "QR okundu, baglanti test ediliyor...",
+                        statusMessage = "QR okundu, bağlantı test ediliyor...",
                         statusIsError = false,
                     )
                 }
@@ -141,7 +141,7 @@ class SettingsViewModel(
         if (normalizedUrl == null) {
             _uiState.update {
                 it.copy(
-                    statusMessage = "Sunucu URL'si gecerli bir https:// adresi olmalidir.",
+                    statusMessage = "Sunucu URL'si geçerli bir https:// adresi olmalıdır.",
                     statusIsError = true,
                 )
             }
@@ -151,7 +151,7 @@ class SettingsViewModel(
         if (cleanToken.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    statusMessage = "Erisim tokeni bos olamaz.",
+                    statusMessage = "Erişim tokenı boş olamaz.",
                     statusIsError = true,
                 )
             }
@@ -170,14 +170,14 @@ class SettingsViewModel(
                 // Warm overview cache and widget immediately after pairing
                 repository.fetchOverview(updateWidget = true)
                 val remoteStopInfo = if (result.health?.allowRemoteStop == true) {
-                    " • Uzak durdurma acik"
+                    " • Uzak durdurma açık"
                 } else {
                     ""
                 }
                 _uiState.update {
                     it.copy(
                         isTesting = false,
-                        statusMessage = "Baglanti basarili (${result.latencyMs} ms)$remoteStopInfo",
+                        statusMessage = "Bağlantı başarılı (${result.latencyMs} ms)$remoteStopInfo",
                         statusIsError = false,
                     )
                 }
@@ -185,7 +185,7 @@ class SettingsViewModel(
                 _uiState.update {
                     it.copy(
                         isTesting = false,
-                        statusMessage = result.errorMessage ?: "Baglanti basarisiz.",
+                        statusMessage = result.errorMessage ?: "Bağlantı başarısız.",
                         statusIsError = true,
                     )
                 }

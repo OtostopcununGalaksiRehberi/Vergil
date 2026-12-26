@@ -85,13 +85,13 @@ fun SettingsScreen(
             .addOnSuccessListener { barcode ->
                 val raw = barcode.rawValue
                 if (raw.isNullOrBlank()) {
-                    viewModel.onQrError("QR icerigi okunamadi.")
+                    viewModel.onQrError("QR içeriği okunamadı.")
                 } else {
                     viewModel.onQrScanned(raw)
                 }
             }
             .addOnFailureListener { exc ->
-                viewModel.onQrError("QR tarayici baslatilamadi: ${exc.localizedMessage ?: "Bilinmeyen hata"}")
+                viewModel.onQrError("QR tarayıcı başlatılamadı: ${exc.localizedMessage ?: "Bilinmeyen hata"}")
             }
     }
 
@@ -130,10 +130,10 @@ fun SettingsScreen(
             // 1. Primary QR Pairing Card
             item(key = "qr_pairing") {
                 ObsidianCard(borderColor = VergilColors.IceBlue.copy(alpha = 0.4f)) {
-                    SectionHeader(title = "HIZLI ESLESTIRME")
+                    SectionHeader(title = "Hızlı Eşleştirme")
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "PC terminalinde `vergil pair` komutuyla olusturulan QR kodu okutun. Kamera izni gerekmez.",
+                        text = "PC terminalinde `vergil init` veya `vergil qr` komutuyla oluşturulan QR kodu okutun. Kamera izni gerekmez.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VergilColors.TextSecondary,
                     )
@@ -154,7 +154,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "QR ile Eslestir",
+                            text = "QR ile Eşleştir",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -164,7 +164,7 @@ fun SettingsScreen(
             // 2. Manual Server URL & Token Card
             item(key = "manual_connection") {
                 ObsidianCard {
-                    SectionHeader(title = "SUNUCU BAGLANTISI")
+                    SectionHeader(title = "Sunucu Bağlantısı")
                     Spacer(modifier = Modifier.height(10.dp))
 
                     OutlinedTextField(
@@ -183,7 +183,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = state.authToken,
                         onValueChange = { viewModel.onAuthTokenChange(it) },
-                        label = { Text("Erisim Tokeni") },
+                        label = { Text("Erişim Tokenı") },
                         placeholder = { Text("64 karakterlik Bearer token") },
                         singleLine = true,
                         visualTransformation = if (showToken) {
@@ -195,7 +195,7 @@ fun SettingsScreen(
                             IconButton(onClick = { showToken = !showToken }) {
                                 Icon(
                                     imageVector = if (showToken) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showToken) "Gizle" else "Goster",
+                                    contentDescription = if (showToken) "Gizle" else "Göster",
                                     tint = VergilColors.TextSecondary,
                                 )
                             }
@@ -225,7 +225,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                         }
                         Text(
-                            text = "Baglantiyi Test Et",
+                            text = "Bağlantıyı Test Et",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
@@ -254,10 +254,10 @@ fun SettingsScreen(
             // 3. Detail Refresh Interval Selector (5s / 10s / 15s)
             item(key = "detail_interval") {
                 ObsidianCard {
-                    SectionHeader(title = "DETAY YENILEME ARALIGI")
+                    SectionHeader(title = "Detay Yenileme Aralığı")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Proje Detayi ekrani acikken verilerin ne siklikla guncellenecegini secin.",
+                        text = "Proje Detayı ekranı açıkken verilerin ne sıklıkla güncelleneceğini seçin.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VergilColors.TextSecondary,
                     )
@@ -297,10 +297,10 @@ fun SettingsScreen(
             // 4. Widget Project Selector
             item(key = "widget_project") {
                 ObsidianCard {
-                    SectionHeader(title = "WIDGET PROJESI (4x2)")
+                    SectionHeader(title = "Widget Projesi (4x2)")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Ana ekran widget'inda hangi projenin gosterilecegini secin. Otomatik modda aktif veya yildizli proje secilir.",
+                        text = "Ana ekran widget'ında hangi projenin gösterileceğini seçin. Otomatik modda aktif veya yıldızlı proje seçilir.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VergilColors.TextSecondary,
                     )
@@ -341,7 +341,7 @@ fun SettingsScreen(
                             if (isSelected) {
                                 Icon(
                                     imageVector = Icons.Filled.Check,
-                                    contentDescription = "Secili",
+                                    contentDescription = "Seçili",
                                     tint = VergilColors.IceBlue,
                                     modifier = Modifier.size(18.dp),
                                 )

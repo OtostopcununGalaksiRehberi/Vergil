@@ -61,7 +61,7 @@ fun StatsScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = "Istatistik",
+                    text = "İstatistik",
                     style = MaterialTheme.typography.titleLarge,
                     color = VergilColors.TextPrimary,
                 )
@@ -132,13 +132,13 @@ fun StatsScreen(
                     item(key = "empty_stats") {
                         ObsidianCard {
                             Text(
-                                text = "Istatistik verisi bulunamadi",
+                                text = "İstatistik verisi bulunamadı",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = VergilColors.TextPrimary,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Secili donem icin yerel kayit gorunmuyor.",
+                                text = "Seçili dönem için yerel kayıt görünmüyor.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = VergilColors.TextSecondary,
                             )

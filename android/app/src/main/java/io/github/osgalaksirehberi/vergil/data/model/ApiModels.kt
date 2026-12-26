@@ -85,6 +85,8 @@ data class ProjectDetailResponse(
     val state: String,
     @SerialName("allow_remote_stop")
     val allowRemoteStop: Boolean = false,
+    @SerialName("can_start")
+    val canStart: Boolean = false,
     val runner: RunnerInfo? = null,
     val bmad: BmadInfo? = null,
     @SerialName("live_events")
@@ -164,6 +166,15 @@ data class StopResponse(
 )
 
 @Serializable
+data class StartResponse(
+    val ok: Boolean,
+    val slug: String,
+    val pid: Int? = null,
+    @SerialName("log_path")
+    val logPath: String = "",
+)
+
+@Serializable
 data class StatsResponse(
     @SerialName("generated_at")
     val generatedAt: String,
@@ -197,9 +208,9 @@ data class ApiErrorResponse(
 )
 
 enum class StatsRange(val apiValue: String, val labelTr: String) {
-    SEVEN_DAYS("7d", "7 Gun"),
-    THIRTY_DAYS("30d", "30 Gun"),
-    ALL("all", "Tum Zamanlar"),
+    SEVEN_DAYS("7d", "7 Gün"),
+    THIRTY_DAYS("30d", "30 Gün"),
+    ALL("all", "Tüm Zamanlar"),
     ;
 
     companion object {
@@ -235,11 +246,11 @@ object ProjectState {
     }
 
     fun labelTr(state: String): String = when (state.uppercase()) {
-        RUNNING -> "CALISIYOR"
-        STOPPING -> "DURUYOR"
-        QUOTA_WAIT -> "KOTA"
-        BLOCKED -> "ENGELLI"
-        IDLE -> "BOSTA"
+        RUNNING -> "ÇALIŞIYOR"
+        STOPPING -> "DURDURULUYOR"
+        QUOTA_WAIT -> "KOTA BEKLİYOR"
+        BLOCKED -> "ENGELLENDİ"
+        IDLE -> "BOŞTA"
         else -> state.uppercase()
     }
 }

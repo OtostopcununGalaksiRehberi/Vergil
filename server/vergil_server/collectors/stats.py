@@ -75,7 +75,7 @@ def _parse_transcript_file(path: Path, session_id: str) -> list[dict[str, Any]]:
     """Parse a single transcript JSONL file, silently skipping partial/corrupt lines."""
     records: list[dict[str, Any]] = []
     try:
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
             for line in fh:
                 stripped = line.strip()
                 if not stripped:
@@ -124,7 +124,7 @@ def _load_incremental_cache(cache_file: Path) -> dict[str, Any]:
     if not cache_file.is_file():
         return {"version": CACHE_SCHEMA_VERSION, "files": {}}
     try:
-        data = json.loads(cache_file.read_text(encoding="utf-8"))
+        data = json.loads(cache_file.read_text(encoding="utf-8-sig"))
         if (
             isinstance(data, dict)
             and data.get("version") == CACHE_SCHEMA_VERSION
@@ -314,7 +314,7 @@ class StatsCollector:
                     "emphasis": False,
                 },
                 {
-                    "label": "Cikti (Output)",
+                    "label": "Çıktı (Output)",
                     "value": format_compact_tokens(output_sum),
                     "emphasis": False,
                 },
@@ -324,7 +324,7 @@ class StatsCollector:
                     "emphasis": False,
                 },
                 {
-                    "label": "1M Cikti / Okuma",
+                    "label": "1M Çıktı / Okuma",
                     "value": f"{metrics['read_per_output']:.1f}x",
                     "emphasis": False,
                 },
@@ -348,7 +348,7 @@ class StatsCollector:
 
         if ledger_file.is_file():
             try:
-                with ledger_file.open("r", encoding="utf-8", errors="replace") as fh:
+                with ledger_file.open("r", encoding="utf-8-sig", errors="replace") as fh:
                     for line in fh:
                         stripped = line.strip()
                         if not stripped:
@@ -424,7 +424,7 @@ class StatsCollector:
                     "emphasis": False,
                 },
                 {
-                    "label": "Cikti (Output)",
+                    "label": "Çıktı (Output)",
                     "value": format_compact_tokens(output_sum),
                     "emphasis": False,
                 },
@@ -449,6 +449,6 @@ class StatsCollector:
         return {
             "generated_at": self._now_fn().isoformat(timespec="seconds"),
             "range": range_str,
-            "note": "Bu PC uzerindeki yerel kayitlar",
+            "note": "Bu PC üzerindeki yerel kayıtlar",
             "cards": cards,
         }

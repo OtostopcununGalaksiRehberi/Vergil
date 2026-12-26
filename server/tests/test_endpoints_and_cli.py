@@ -211,6 +211,7 @@ development_status:
     assert det["tier"] == "ralph"
     assert det["state"] == "RUNNING"
     assert det["allow_remote_stop"] is True
+    assert det["can_start"] is False
     assert det["runner"]["pid"] == 14820
     assert det["runner"]["pid_alive"] is True
     assert det["bmad"]["next_story"] == "2-3a"
@@ -242,7 +243,7 @@ development_status:
         assert r5.status_code == 200
         st = r5.json()
         assert st["range"] == rng
-        assert st["note"] == "Bu PC uzerindeki yerel kayitlar"
+        assert st["note"] == "Bu PC üzerindeki yerel kayıtlar"
         assert [c["id"] for c in st["cards"]] == ["antigravity", "deepseek_api"]
 
     # Invalid range rejected
@@ -265,6 +266,26 @@ def test_config_validation_and_tilde_expansion(tmp_path: Path):
 
     with pytest.raises(ConfigError):
         parse_config({"server": {"port": 99999}})
+
+    # Security and project_runners validation
+    assert cfg.security.allow_remote_start is False
+    assert cfg.project_runners == {}
+
+    with pytest.raises(ConfigError):
+        parse_config({"project_runners": {"demo": {"command": "powershell ./run.ps1"}}})
+
+    with pytest.raises(ConfigError):
+        parse_config({"project_runners": {"demo": {"command": []}}})
+
+    cfg_bom_path = tmp_path / "bom-config.yaml"
+    cfg_bom_path.write_text(
+        "security:\n  allow_remote_start: true\nproject_runners:\n  demo:\n    command:\n      - python\n      - -V\n    cwd: null\n",
+        encoding="utf-8-sig",
+    )
+    loaded_bom = load_config(cfg_bom_path)
+    assert loaded_bom.security.allow_remote_start is True
+    assert loaded_bom.project_runners["demo"].command == ["python", "-V"]
+    assert loaded_bom.project_runners["demo"].cwd is None
 
 
 def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):

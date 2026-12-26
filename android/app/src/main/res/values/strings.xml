@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Vergil</string>
     <string name="widget_name">Vergil Durum (4x2)</string>
-    <string name="widget_description">Aktif proje, BMAD ilerlemesi ve kota ozeti</string>
+    <string name="widget_description">Aktif proje, BMAD ilerlemesi ve kota özeti</string>
 </resources>

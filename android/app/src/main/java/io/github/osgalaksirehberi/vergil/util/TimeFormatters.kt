@@ -29,11 +29,11 @@ object TimeFormatters {
         if (targetMs <= 0L) return "-"
         val diffSec = Duration.ofMillis((nowMs - targetMs).coerceAtLeast(0L)).seconds
         return when {
-            diffSec < 10 -> "simdi"
-            diffSec < 60 -> "${diffSec}sn once"
-            diffSec < 3600 -> "${diffSec / 60}dk once"
-            diffSec < 86_400 -> "${diffSec / 3600}sa once"
-            else -> "${diffSec / 86_400}g once"
+            diffSec < 10 -> "şimdi"
+            diffSec < 60 -> "${diffSec} sn önce"
+            diffSec < 3600 -> "${diffSec / 60} dk önce"
+            diffSec < 86_400 -> "${diffSec / 3600} sa önce"
+            else -> "${diffSec / 86_400} gün önce"
         }
     }
 
@@ -41,7 +41,7 @@ object TimeFormatters {
         if (targetMs <= 0L) return ""
         val diffSec = Duration.ofMillis((nowMs - targetMs).coerceAtLeast(0L)).seconds
         return when {
-            diffSec < 10 -> "simdi"
+            diffSec < 10 -> "şimdi"
             diffSec < 60 -> "${diffSec}sn"
             diffSec < 3600 -> "${diffSec / 60}dk"
             diffSec < 86_400 -> "${diffSec / 3600}sa"

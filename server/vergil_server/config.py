@@ -85,8 +85,21 @@ class CacheTtlConfig:
 
 
 @dataclass
+class SecurityConfig:
+    allow_remote_start: bool = False
+
+
+@dataclass
+class ProjectRunnerConfig:
+    command: list[str]
+    cwd: str | None = None
+
+
+@dataclass
 class VergilConfig:
     server: ServerConfig = field(default_factory=ServerConfig)
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+    project_runners: dict[str, ProjectRunnerConfig] = field(default_factory=dict)
     watch_roots: list[Path] = field(default_factory=list)
     ignore_dirs: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_DIRS))
     modules: ModulesConfig = field(default_factory=ModulesConfig)
@@ -189,6 +202,53 @@ def parse_config(raw: dict[str, Any], config_path: Path | None = None) -> Vergil
         allow_remote_stop=allow_remote_stop,
         rate_limit=rate_limit,
     )
+
+    # security section (fail-closed defaults)
+    raw_security = raw.get("security") or {}
+    if not isinstance(raw_security, dict):
+        raise ConfigError("security must be a mapping")
+    security_cfg = SecurityConfig(
+        allow_remote_start=_require_bool(
+            raw_security.get("allow_remote_start", False),
+            "security.allow_remote_start",
+        )
+    )
+
+    # project_runners section (strictly non-empty argv lists, never raw shell strings)
+    raw_runners = raw.get("project_runners") or {}
+    if not isinstance(raw_runners, dict):
+        raise ConfigError("project_runners must be a mapping")
+    project_runners: dict[str, ProjectRunnerConfig] = {}
+    for slug_key, runner_entry in raw_runners.items():
+        if not isinstance(slug_key, str) or not slug_key.strip():
+            raise ConfigError("project_runners keys must be non-empty project slugs")
+        slug_clean = slug_key.strip()
+        if not isinstance(runner_entry, dict):
+            raise ConfigError(
+                f"project_runners.{slug_clean} must be a mapping with 'command' list"
+            )
+        raw_cmd = runner_entry.get("command")
+        if (
+            not isinstance(raw_cmd, list)
+            or not raw_cmd
+            or not all(isinstance(arg, str) and arg.strip() != "" for arg in raw_cmd)
+        ):
+            raise ConfigError(
+                f"project_runners.{slug_clean}.command must be a non-empty list of strings"
+            )
+        raw_cwd = runner_entry.get("cwd")
+        if raw_cwd is not None:
+            if not isinstance(raw_cwd, str):
+                raise ConfigError(
+                    f"project_runners.{slug_clean}.cwd must be a string or null"
+                )
+            cwd_val: str | None = raw_cwd.strip() or None
+        else:
+            cwd_val = None
+        project_runners[slug_clean] = ProjectRunnerConfig(
+            command=list(raw_cmd),
+            cwd=cwd_val,
+        )
 
     # watch_roots
     raw_roots = raw.get("watch_roots", [])
@@ -295,6 +355,8 @@ def parse_config(raw: dict[str, Any], config_path: Path | None = None) -> Vergil
 
     return VergilConfig(
         server=server_cfg,
+        security=security_cfg,
+        project_runners=project_runners,
         watch_roots=watch_roots,
         ignore_dirs=ignore_dirs,
         modules=modules_cfg,
@@ -313,7 +375,7 @@ def load_config(path: str | Path | None = None) -> VergilConfig:
             f"Configuration file not found: {resolved_path}. Run `vergil init` to create one."
         )
     try:
-        raw_text = resolved_path.read_text(encoding="utf-8")
+        raw_text = resolved_path.read_text(encoding="utf-8-sig")
         data = yaml.safe_load(raw_text)
     except Exception as exc:
         raise ConfigError(f"Failed to read YAML config {resolved_path}: {exc}") from exc
@@ -336,6 +398,13 @@ def config_to_dict(cfg: VergilConfig) -> dict[str, Any]:
                 "max_auth_failures": cfg.server.rate_limit.max_auth_failures,
                 "lockout_seconds": cfg.server.rate_limit.lockout_seconds,
             },
+        },
+        "security": {
+            "allow_remote_start": cfg.security.allow_remote_start,
+        },
+        "project_runners": {
+            slug: {"command": list(runner.command), "cwd": runner.cwd}
+            for slug, runner in cfg.project_runners.items()
         },
         "watch_roots": [p.as_posix() for p in cfg.watch_roots],
         "ignore_dirs": list(cfg.ignore_dirs),

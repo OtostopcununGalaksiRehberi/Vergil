@@ -229,7 +229,7 @@ def _update_daily_baseline(
     """Read or initialize today's starting DeepSeek balance and return start_balance_usd."""
     if baseline_file.is_file():
         try:
-            data = json.loads(baseline_file.read_text(encoding="utf-8"))
+            data = json.loads(baseline_file.read_text(encoding="utf-8-sig"))
             if (
                 isinstance(data, dict)
                 and data.get("date") == today_str
@@ -264,7 +264,7 @@ def _read_today_deepseek_ledger(
     out_sum = 0
 
     try:
-        with ledger_file.open("r", encoding="utf-8", errors="replace") as fh:
+        with ledger_file.open("r", encoding="utf-8-sig", errors="replace") as fh:
             for line in fh:
                 stripped = line.strip()
                 if not stripped:

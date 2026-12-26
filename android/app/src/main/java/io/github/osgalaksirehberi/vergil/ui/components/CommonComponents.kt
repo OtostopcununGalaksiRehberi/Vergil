@@ -107,13 +107,13 @@ fun ConnectionStatusPill(
             VergilColors.Emerald,
             VergilColors.EmeraldMuted,
             VergilColors.Emerald,
-            "PC Acik",
+            "PC Açık",
         )
         else -> Quad(
             VergilColors.Crimson,
             VergilColors.CrimsonMuted,
             VergilColors.Crimson,
-            "Cevrimdisi",
+            "Çevrimdışı",
         )
     }
 
@@ -221,7 +221,7 @@ fun OfflineBanner(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Cevrimdisi — Onbellek gosteriliyor",
+                    text = "Çevrimdışı — Önbellek gösteriliyor",
                     style = MaterialTheme.typography.labelLarge,
                     color = VergilColors.Amber,
                     maxLines = 1,
@@ -269,13 +269,13 @@ fun SetupPromptCard(
         borderColor = VergilColors.IceBlue.copy(alpha = 0.4f),
     ) {
         Text(
-            text = "Vergil PC Sunucusunu Bagla",
+            text = "Vergil PC Sunucusunu Bağla",
             style = MaterialTheme.typography.titleMedium,
             color = VergilColors.TextPrimary,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Canli proje durumu, kota ve istatistikleri gormek icin Ayarlar'dan QR kod okutun veya HTTPS sunucu bilgilerini girin.",
+            text = "Canlı proje durumu, kota ve istatistikleri görmek için Ayarlar'dan QR kod okutun veya HTTPS sunucu bilgilerini girin.",
             style = MaterialTheme.typography.bodyMedium,
             color = VergilColors.TextSecondary,
         )

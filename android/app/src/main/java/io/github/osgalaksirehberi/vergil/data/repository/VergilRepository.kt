@@ -7,6 +7,7 @@ import io.github.osgalaksirehberi.vergil.data.local.VergilSettings
 import io.github.osgalaksirehberi.vergil.data.model.HealthResponse
 import io.github.osgalaksirehberi.vergil.data.model.OverviewResponse
 import io.github.osgalaksirehberi.vergil.data.model.ProjectDetailResponse
+import io.github.osgalaksirehberi.vergil.data.model.StartResponse
 import io.github.osgalaksirehberi.vergil.data.model.StatsRange
 import io.github.osgalaksirehberi.vergil.data.model.StatsResponse
 import io.github.osgalaksirehberi.vergil.data.model.StopRequest
@@ -96,7 +97,7 @@ class VergilRepository(
                 isOnline = false,
                 isFromCache = false,
                 lastSyncedMs = 0L,
-                errorMessage = "Sunucu baglantisi yapilandirilmadi.",
+                errorMessage = "Sunucu bağlantısı yapılandırılmadı.",
                 needsConfiguration = true,
             )
         }
@@ -132,7 +133,7 @@ class VergilRepository(
         val settings = preferences.getSettings()
         if (!settings.isConfigured) {
             return ApiResult.Failure(
-                message = "Sunucu baglantisi yapilandirilmadi.",
+                message = "Sunucu bağlantısı yapılandırılmadı.",
                 isUnauthorized = true,
             )
         }
@@ -147,7 +148,7 @@ class VergilRepository(
         val settings = preferences.getSettings()
         if (!settings.isConfigured) {
             return ApiResult.Failure(
-                message = "Sunucu baglantisi yapilandirilmadi.",
+                message = "Sunucu bağlantısı yapılandırılmadı.",
                 isUnauthorized = true,
             )
         }
@@ -168,6 +169,29 @@ class VergilRepository(
         return result
     }
 
+    suspend fun startProject(slug: String): ApiResult<StartResponse> {
+        val settings = preferences.getSettings()
+        if (!settings.isConfigured) {
+            return ApiResult.Failure(
+                message = "Sunucu bağlantısı yapılandırılmadı.",
+                isUnauthorized = true,
+            )
+        }
+        val result = apiClient.postProjectStart(
+            baseUrl = settings.serverUrl,
+            token = settings.authToken,
+            slug = slug,
+        )
+        if (result is ApiResult.Success) {
+            try {
+                fetchOverview(updateWidget = true)
+            } catch (_: Exception) {
+                // Non-fatal: widget will catch up on next refresh
+            }
+        }
+        return result
+    }
+
     suspend fun fetchStats(range: StatsRange): StatsLoadResult {
         val settings = preferences.getSettings()
         if (!settings.isConfigured) {
@@ -176,7 +200,7 @@ class VergilRepository(
                 isOnline = false,
                 isFromCache = false,
                 lastSyncedMs = 0L,
-                errorMessage = "Sunucu baglantisi yapilandirilmadi.",
+                errorMessage = "Sunucu bağlantısı yapılandırılmadı.",
                 needsConfiguration = true,
             )
         }

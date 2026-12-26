@@ -117,6 +117,7 @@ class ApiModelsSerializationTest {
               "tier": "ralph",
               "state": "RUNNING",
               "allow_remote_stop": true,
+              "can_start": false,
               "runner": {
                 "pid": 14820,
                 "pid_alive": true,
@@ -152,6 +153,7 @@ class ApiModelsSerializationTest {
         val detail = json.decodeFromString<ProjectDetailResponse>(raw)
         assertEquals("UCB", detail.slug)
         assertTrue(detail.allowRemoteStop)
+        assertFalse(detail.canStart)
         assertEquals(14820, detail.runner?.pid)
         assertTrue(detail.runner?.pidAlive == true)
         assertNull(detail.runner?.quotaReset)
@@ -186,8 +188,38 @@ class ApiModelsSerializationTest {
         val detail = json.decodeFromString<ProjectDetailResponse>(raw)
         assertNull(detail.runner)
         assertNull(detail.bmad)
+        assertFalse(detail.canStart) // backward-compatible default when omitted
         assertTrue(detail.liveEvents.isEmpty())
         assertEquals("main", detail.git?.branch)
+    }
+
+    @Test
+    fun `parses can_start true and start response payload`() {
+        val detailRaw = """
+            {
+              "slug": "UCB",
+              "name": "UCB",
+              "tier": "ralph",
+              "state": "IDLE",
+              "allow_remote_stop": true,
+              "can_start": true,
+              "runner": null,
+              "bmad": null,
+              "live_events": [],
+              "git": null
+            }
+        """.trimIndent()
+        val detail = json.decodeFromString<ProjectDetailResponse>(detailRaw)
+        assertTrue(detail.canStart)
+
+        val startRaw = """
+            {"ok": true, "slug": "UCB", "pid": 15240, "log_path": ".verify/ralph/vergil-runner.log"}
+        """.trimIndent()
+        val startResp = json.decodeFromString<StartResponse>(startRaw)
+        assertTrue(startResp.ok)
+        assertEquals("UCB", startResp.slug)
+        assertEquals(15240, startResp.pid)
+        assertEquals(".verify/ralph/vergil-runner.log", startResp.logPath)
     }
 
     @Test

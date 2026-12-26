@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,8 +22,10 @@ from vergil_server.config import VergilConfig
 
 REMOTE_STOP_HEADER = "# VERGIL_REMOTE_STOP"
 PID_TIME_TOLERANCE_SECONDS = 2.0
+START_COOLDOWN_SECONDS = 5.0
 LIVE_EVENT_LIMIT = 15
 STOP_MD_PREVIEW_CHARS = 300
+RUNNER_LOG_REL_PATH = ".verify/ralph/vergil-runner.log"
 
 _BMAD_COMMON_PATHS = (
     Path("sprint-status.yaml"),
@@ -32,6 +35,7 @@ _BMAD_COMMON_PATHS = (
 )
 
 _STORY_ID_RE = re.compile(r"^(\d+-\d+[a-z]?)(?:[-_].*)?$", re.IGNORECASE)
+_ISO_FRAC_RE = re.compile(r"(\d{2}:\d{2}:\d{2})\.(\d+)")
 
 
 class InvalidSlugError(ValueError):
@@ -44,6 +48,16 @@ class ProjectNotFoundError(LookupError):
 
 class StopActionError(Exception):
     """Raised when a remote stop action cannot be performed."""
+
+    def __init__(self, status_code: int, error: str, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.error = error
+        self.detail = detail
+
+
+class StartActionError(Exception):
+    """Raised when a remote start action cannot be performed."""
 
     def __init__(self, status_code: int, error: str, detail: str) -> None:
         super().__init__(detail)
@@ -106,8 +120,13 @@ def parse_timestamp(value: Any) -> datetime | None:
         text = value.strip()
         if not text:
             return None
-        if text.endswith("Z"):
+        if text.endswith(("Z", "z")):
             text = text[:-1] + "+00:00"
+        text = _ISO_FRAC_RE.sub(
+            lambda m: f"{m.group(1)}.{m.group(2)[:6].ljust(6, '0')}",
+            text,
+            count=1,
+        )
         try:
             dt = datetime.fromisoformat(text)
             if dt.tzinfo is None:
@@ -167,7 +186,7 @@ def _read_json_safe(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         return raw if isinstance(raw, dict) else {}
     except Exception:
         return {}
@@ -220,7 +239,7 @@ def _extract_short_story_id(raw_key: str) -> str:
 
 
 def _parse_bmad_yaml(path: Path) -> dict[str, Any]:
-    raw_data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw_data = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     if not isinstance(raw_data, dict):
         return {
             "done": 0,
@@ -343,7 +362,7 @@ def _read_tail_events(ralph_dir: Path, limit: int = LIVE_EVENT_LIMIT) -> tuple[l
 
     events: list[dict[str, str]] = []
     try:
-        with newest_file.open("r", encoding="utf-8", errors="replace") as fh:
+        with newest_file.open("r", encoding="utf-8-sig", errors="replace") as fh:
             lines = fh.readlines()
     except OSError:
         return [], newest_dt
@@ -365,16 +384,24 @@ def _read_tail_events(ralph_dir: Path, limit: int = LIVE_EVENT_LIMIT) -> tuple[l
     return events[-limit:], newest_dt
 
 
+def _first_non_empty_line(content: str) -> str:
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return ""
+
+
 def _inspect_stop_md(ralph_dir: Path) -> tuple[bool, bool, str | None]:
     stop_md = ralph_dir / "STOP.md"
     if not stop_md.is_file():
         return False, False, None
     try:
-        content = stop_md.read_text(encoding="utf-8", errors="replace")
+        content = stop_md.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return True, False, None
 
-    first_line = content.splitlines()[0].strip() if content.splitlines() else ""
+    first_line = _first_non_empty_line(content)
     is_remote = first_line == REMOTE_STOP_HEADER
     preview = content.strip()[:STOP_MD_PREVIEW_CHARS]
     return True, is_remote, preview or ""
@@ -491,6 +518,8 @@ class ProjectCollector:
         process_factory: Callable[[int], Any] = psutil.Process,
         git_runner: Callable[[Path, list[str]], str | None] = _run_git,
         kill_fn: Callable[[int], None] | None = None,
+        popen_fn: Callable[..., Any] = subprocess.Popen,
+        platform: str | None = None,
     ) -> None:
         self._config = config
         self._clock = clock
@@ -500,11 +529,15 @@ class ProjectCollector:
         self._kill_fn = kill_fn or (
             lambda pid: _kill_process_tree(pid, process_factory=process_factory)
         )
+        self._popen_fn = popen_fn
+        self._platform = platform or sys.platform
 
         self._discovered: dict[str, DiscoveredProject] = {}
         self._last_scan_at: float = -1.0
         self._git_cache: dict[Path, _GitCacheEntry] = {}
         self._bmad_cache: dict[Path, _BmadCacheEntry] = {}
+        self._start_lock = threading.Lock()
+        self._last_start_times: dict[str, float] = {}
 
     def scan(self, force: bool = False) -> dict[str, DiscoveredProject]:
         """Scan watch_roots and build the strict {slug: DiscoveredProject} whitelist."""
@@ -813,17 +846,180 @@ class ProjectCollector:
         bmad_data = self._collect_bmad(proj)
         state, runner, live_events, _ = self._collect_ralph(proj)
 
+        pid_alive = bool(runner and runner.get("pid_alive"))
+        stop_exists, stop_remote, _ = _inspect_stop_md(proj.path / ".verify" / "ralph")
+        has_non_vergil_stop = stop_exists and not stop_remote
+        can_start = (
+            self._config.security.allow_remote_start
+            and proj.slug in self._config.project_runners
+            and not pid_alive
+            and not has_non_vergil_stop
+        )
+
         return {
             "slug": proj.slug,
             "name": proj.name,
             "tier": proj.tier,
             "state": state,
             "allow_remote_stop": self._config.server.allow_remote_stop,
+            "can_start": can_start,
             "runner": runner,
             "bmad": bmad_data,
             "live_events": live_events,
             "git": git_data,
         }
+
+    def execute_start(self, slug: str) -> dict[str, Any]:
+        """Launch a strictly whitelisted project runner detached without accepting any HTTP body."""
+        _validate_slug_syntax(slug)
+
+        if not self._config.security.allow_remote_start:
+            raise StartActionError(
+                403,
+                "remote_start_disabled",
+                "Remote start is disabled in server configuration",
+            )
+
+        proj = self.resolve_project(slug)
+        runner_cfg = self._config.project_runners.get(proj.slug)
+        if runner_cfg is None:
+            raise StartActionError(
+                403,
+                "runner_not_configured",
+                f"No whitelisted runner configured for project '{proj.slug}'",
+            )
+
+        command_list = runner_cfg.command
+        if (
+            not isinstance(command_list, list)
+            or not command_list
+            or not all(isinstance(arg, str) and arg.strip() != "" for arg in command_list)
+        ):
+            raise StartActionError(
+                403,
+                "invalid_runner_command",
+                f"Runner command for '{proj.slug}' must be a non-empty list of strings",
+            )
+
+        resolved_proj = proj.path.resolve(strict=False)
+        resolved_root = proj.root.resolve(strict=False)
+        if not resolved_proj.is_relative_to(resolved_root):
+            raise InvalidSlugError(f"Resolved path escapes watch_root for slug: {slug}")
+
+        if runner_cfg.cwd:
+            raw_cwd = Path(os.path.expandvars(runner_cfg.cwd)).expanduser()
+            candidate_cwd = raw_cwd if raw_cwd.is_absolute() else (resolved_proj / raw_cwd)
+            resolved_cwd = candidate_cwd.resolve(strict=False)
+            if not (
+                resolved_cwd.is_relative_to(resolved_proj)
+                and resolved_cwd.is_relative_to(resolved_root)
+            ):
+                raise StartActionError(
+                    403,
+                    "invalid_runner_cwd",
+                    "Configured runner cwd escapes project boundary",
+                )
+        else:
+            resolved_cwd = resolved_proj
+
+        if not resolved_cwd.is_dir():
+            raise StartActionError(
+                400,
+                "runner_cwd_not_found",
+                f"Runner working directory does not exist: {resolved_cwd}",
+            )
+
+        ralph_dir = resolved_proj / ".verify" / "ralph"
+        if not _is_within_root(ralph_dir, resolved_root):
+            raise InvalidSlugError("Ralph directory escapes watch_root")
+
+        stop_md = ralph_dir / "STOP.md"
+        log_path = ralph_dir / "vergil-runner.log"
+        if not _is_within_root(stop_md, resolved_root) or not _is_within_root(log_path, resolved_root):
+            raise InvalidSlugError("Runner control/log path escapes watch_root")
+
+        with self._start_lock:
+            now_mono = self._clock()
+            last_started = self._last_start_times.get(proj.slug)
+            if (
+                last_started is not None
+                and (now_mono - last_started) < START_COOLDOWN_SECONDS
+            ):
+                raise StartActionError(
+                    409,
+                    "start_cooldown",
+                    "Project was started recently; please wait a few seconds before retrying",
+                )
+
+            watch_state = _read_json_safe(ralph_dir / "watch-state.json")
+            recorded_pid = watch_state.get("pid")
+            recorded_start = (
+                watch_state.get("pid_started_at")
+                or watch_state.get("pid_create_time")
+                or watch_state.get("started_at")
+                or watch_state.get("create_time")
+            )
+            _, pid_alive, _ = _check_pid_alive(
+                recorded_pid, recorded_start, process_factory=self._process_factory
+            )
+            if pid_alive:
+                raise StartActionError(
+                    409,
+                    "runner_already_running",
+                    f"Runner for project '{proj.slug}' is already running",
+                )
+
+            if stop_md.is_file():
+                try:
+                    content = stop_md.read_text(encoding="utf-8-sig", errors="replace")
+                except OSError as exc:
+                    raise StartActionError(
+                        500, "stop_md_read_failed", f"Could not read STOP.md: {exc}"
+                    ) from exc
+
+                if _first_non_empty_line(content) != REMOTE_STOP_HEADER:
+                    raise StartActionError(
+                        409,
+                        "stop_md_blocked",
+                        "Refusing to start: STOP.md exists and is not a Vergil remote stop file",
+                    )
+                stop_md.unlink()
+
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            popen_kwargs: dict[str, Any] = {
+                "cwd": str(resolved_cwd),
+                "shell": False,
+                "stderr": subprocess.STDOUT,
+                "stdin": subprocess.DEVNULL,
+                "close_fds": True,
+            }
+            if self._platform == "win32":
+                creationflags = (
+                    getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+                    | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                )
+                popen_kwargs["creationflags"] = creationflags
+            else:
+                popen_kwargs["start_new_session"] = True
+
+            try:
+                with log_path.open("ab") as log_file:
+                    popen_kwargs["stdout"] = log_file
+                    proc = self._popen_fn(list(command_list), **popen_kwargs)
+            except OSError as exc:
+                raise StartActionError(
+                    500,
+                    "runner_launch_failed",
+                    f"Failed to launch runner for '{proj.slug}': {exc}",
+                ) from exc
+
+            self._last_start_times[proj.slug] = now_mono
+            return {
+                "ok": True,
+                "slug": proj.slug,
+                "pid": proc.pid,
+                "log_path": RUNNER_LOG_REL_PATH,
+            }
 
     def execute_stop(
         self, slug: str, mode: str, confirm_slug: str | None = None
@@ -881,14 +1077,13 @@ class ProjectCollector:
                     "detail": "STOP.md not present",
                 }
             try:
-                content = stop_md.read_text(encoding="utf-8", errors="replace")
+                content = stop_md.read_text(encoding="utf-8-sig", errors="replace")
             except OSError as exc:
                 raise StopActionError(
                     500, "stop_md_read_failed", f"Could not read STOP.md: {exc}"
                 ) from exc
 
-            lines = content.splitlines()
-            first_line = lines[0].strip() if lines else ""
+            first_line = _first_non_empty_line(content)
             if first_line != REMOTE_STOP_HEADER:
                 raise StopActionError(
                     409,

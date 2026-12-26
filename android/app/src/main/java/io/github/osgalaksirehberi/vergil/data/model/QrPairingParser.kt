@@ -23,29 +23,29 @@ object QrPairingParser {
     fun parse(raw: String): QrParseResult {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) {
-            return QrParseResult.Error("QR icerigi bos.")
+            return QrParseResult.Error("QR içeriği boş.")
         }
 
         val parsed = try {
             VergilJson.instance.decodeFromString<QrPairingPayload>(trimmed)
         } catch (_: Exception) {
-            return QrParseResult.Error("Gecersiz Vergil QR kodu.")
+            return QrParseResult.Error("Geçersiz Vergil QR kodu.")
         }
 
         if (parsed.v != SUPPORTED_VERSION) {
-            return QrParseResult.Error("Desteklenmeyen QR surumu: v${parsed.v}")
+            return QrParseResult.Error("Desteklenmeyen QR sürümü: v${parsed.v}")
         }
 
         if (parsed.app != EXPECTED_APP) {
-            return QrParseResult.Error("Bu QR kodu Vergil uygulamasına ait degil.")
+            return QrParseResult.Error("Bu QR kodu Vergil uygulamasına ait değil.")
         }
 
         val normalizedUrl = normalizeAndValidateHttpsUrl(parsed.url)
-            ?: return QrParseResult.Error("Sunucu URL'si gecerli bir HTTPS adresi olmalidir.")
+            ?: return QrParseResult.Error("Sunucu URL'si geçerli bir HTTPS adresi olmalıdır.")
 
         val token = parsed.token.trim()
         if (token.isEmpty()) {
-            return QrParseResult.Error("Erisim tokeni bos olamaz.")
+            return QrParseResult.Error("Erişim tokenı boş olamaz.")
         }
 
         return QrParseResult.Success(

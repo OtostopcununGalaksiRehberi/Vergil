@@ -188,10 +188,10 @@ private fun VergilBottomBar(
                 icon = {
                     Icon(
                         imageVector = Icons.Filled.BarChart,
-                        contentDescription = "Istatistik",
+                        contentDescription = "İstatistik",
                     )
                 },
-                label = { Text("Istatistik") },
+                label = { Text("İstatistik") },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = VergilColors.IceBlue,
                     selectedTextColor = VergilColors.IceBlue,

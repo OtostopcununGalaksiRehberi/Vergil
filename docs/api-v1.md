@@ -42,7 +42,7 @@
       "kind": "metric",
       "primary": null,
       "secondary": null,
-      "value": "$4.82 • Bugun -$0.14",
+      "value": "$4.82 • Bugün -$0.14",
       "subtext": "Cache Hit %74 • 636K token",
       "severity": "ok",
       "stale": false,
@@ -75,6 +75,7 @@
   "tier": "ralph",
   "state": "RUNNING",
   "allow_remote_stop": true,
+  "can_start": false,
   "runner": {
     "pid": 14820,
     "pid_alive": true,
@@ -114,12 +115,30 @@
 - force: verifies confirm_slug == slug and live PID + pid_started_at match, then kills process tree (taskkill /PID <pid> /T /F on Windows)
 - Response: {"ok": true, "mode": "graceful", "new_state": "STOPPING", "detail": "STOP.md created"}
 
-## 5. GET /api/v1/stats?range=7d|30d|all
+## 5. POST /api/v1/projects/{slug}/start
+- Fail-closed remote launch for strictly whitelisted `project_runners[slug]` entries when `security.allow_remote_start: true`.
+- Request: accepts NO command, arguments, or paths from the HTTP body (empty body).
+- Availability (`can_start` on `GET /api/v1/projects/{slug}`): `true` only when `security.allow_remote_start` is `true`, `slug` exists in `project_runners`, `pid_alive` is `false`, and there is no non-Vergil `STOP.md` blocker.
+- Errors:
+  - `403` if `security.allow_remote_start` is `false` or `slug` is not configured in `project_runners`.
+  - `409` if `pid_alive` is `true`, if the same `slug` was started within the last 5 seconds (launch cooldown), or if `STOP.md` exists and its first non-empty line is NOT `# VERGIL_REMOTE_STOP`.
+- Behavior: if `STOP.md` exists and its first non-empty line is `# VERGIL_REMOTE_STOP`, deletes it before launching; spawns the configured argv list detached (`shell=False`) with output appended to `<project>/.verify/ralph/vergil-runner.log`.
+- Response:
+~~~json
+{
+  "ok": true,
+  "slug": "UCB",
+  "pid": 15240,
+  "log_path": ".verify/ralph/vergil-runner.log"
+}
+~~~
+
+## 6. GET /api/v1/stats?range=7d|30d|all
 ~~~json
 {
   "generated_at": "2026-12-26T21:10:00+03:00",
   "range": "all",
-  "note": "Bu PC uzerindeki yerel kayitlar",
+  "note": "Bu PC üzerindeki yerel kayıtlar",
   "cards": [
     {
       "id": "antigravity",
@@ -130,9 +149,9 @@
         { "label": "Favori Model", "value": "gemini-4-neon-high", "emphasis": false },
         { "label": "Girdi (Uncached)", "value": "8.4M", "emphasis": false },
         { "label": "Cache Read", "value": "29.4M", "emphasis": false },
-        { "label": "Cikti (Output)", "value": "3.7M", "emphasis": false },
+        { "label": "Çıktı (Output)", "value": "3.7M", "emphasis": false },
         { "label": "Read / Write", "value": "3.5x", "emphasis": false },
-        { "label": "1M Cikti / Okuma", "value": "10.2x", "emphasis": false },
+        { "label": "1M Çıktı / Okuma", "value": "10.2x", "emphasis": false },
         { "label": "Toplam", "value": "41.5M", "emphasis": true }
       ]
     },
@@ -145,7 +164,7 @@
         { "label": "Favori Model", "value": "deepseek-chat", "emphasis": false },
         { "label": "Girdi (Miss)", "value": "2.1M", "emphasis": false },
         { "label": "Cache Hit", "value": "11.3M", "emphasis": false },
-        { "label": "Cikti (Output)", "value": "1.4M", "emphasis": false },
+        { "label": "Çıktı (Output)", "value": "1.4M", "emphasis": false },
         { "label": "Toplam", "value": "14.8M", "emphasis": true }
       ]
     }
@@ -153,7 +172,7 @@
 }
 ~~~
 
-## 6. QR Pairing Payload
+## 7. QR Pairing Payload
 ~~~json
 {"v":1,"app":"vergil","url":"https://your-pc.your-tailnet.ts.net","token":"<64-hex-chars>"}
 ~~~

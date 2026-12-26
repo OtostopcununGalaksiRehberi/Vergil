@@ -16,6 +16,7 @@ from vergil_server.collectors.projects import (
     InvalidSlugError,
     ProjectCollector,
     ProjectNotFoundError,
+    StartActionError,
     StopActionError,
     local_now,
 )
@@ -112,6 +113,26 @@ def create_app(
                 content={"error": "project_not_found", "detail": str(exc)},
             )
         except StopActionError as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"error": exc.error, "detail": exc.detail},
+            )
+
+    @app.post("/api/v1/projects/{slug}/start")
+    def post_project_start(slug: str):
+        try:
+            return projects.execute_start(slug=slug)
+        except InvalidSlugError as exc:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "invalid_slug", "detail": str(exc)},
+            )
+        except ProjectNotFoundError as exc:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "project_not_found", "detail": str(exc)},
+            )
+        except StartActionError as exc:
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"error": exc.error, "detail": exc.detail},

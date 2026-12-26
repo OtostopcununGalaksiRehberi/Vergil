@@ -5,6 +5,7 @@ import io.github.osgalaksirehberi.vergil.data.model.HealthResponse
 import io.github.osgalaksirehberi.vergil.data.model.OverviewResponse
 import io.github.osgalaksirehberi.vergil.data.model.ProjectDetailResponse
 import io.github.osgalaksirehberi.vergil.data.model.QrPairingParser
+import io.github.osgalaksirehberi.vergil.data.model.StartResponse
 import io.github.osgalaksirehberi.vergil.data.model.StatsRange
 import io.github.osgalaksirehberi.vergil.data.model.StatsResponse
 import io.github.osgalaksirehberi.vergil.data.model.StopRequest
@@ -85,12 +86,12 @@ class VergilApiClient(
     ): ApiResult<StopResponse> = withContext(Dispatchers.IO) {
         val url = buildUrl(baseUrl, listOf("api", "v1", "projects", slug, "stop"))
             ?: return@withContext ApiResult.Failure(
-                message = "Gecersiz sunucu adresi. Yalnizca HTTPS desteklenir.",
+                message = "Geçersiz sunucu adresi. Yalnızca HTTPS desteklenir.",
             )
         val cleanToken = token.trim()
         if (cleanToken.isEmpty()) {
             return@withContext ApiResult.Failure(
-                message = "Erisim tokeni tanimli degil.",
+                message = "Erişim tokenı tanımlı değil.",
                 isUnauthorized = true,
             )
         }
@@ -108,6 +109,35 @@ class VergilApiClient(
         }
     }
 
+    suspend fun postProjectStart(
+        baseUrl: String,
+        token: String,
+        slug: String,
+    ): ApiResult<StartResponse> = withContext(Dispatchers.IO) {
+        val url = buildUrl(baseUrl, listOf("api", "v1", "projects", slug, "start"))
+            ?: return@withContext ApiResult.Failure(
+                message = "Geçersiz sunucu adresi. Yalnızca HTTPS desteklenir.",
+            )
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty()) {
+            return@withContext ApiResult.Failure(
+                message = "Erişim tokenı tanımlı değil.",
+                isUnauthorized = true,
+            )
+        }
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $cleanToken")
+            .header("Accept", "application/json")
+            .post(ByteArray(0).toRequestBody(null))
+            .build()
+
+        executeRequest(req) { raw ->
+            json.decodeFromString<StartResponse>(raw)
+        }
+    }
+
     private suspend fun <T> executeGet(
         baseUrl: String,
         token: String,
@@ -117,12 +147,12 @@ class VergilApiClient(
     ): ApiResult<T> = withContext(Dispatchers.IO) {
         val url = buildUrl(baseUrl, pathSegments, queryParams)
             ?: return@withContext ApiResult.Failure(
-                message = "Gecersiz sunucu adresi. Yalnizca HTTPS desteklenir.",
+                message = "Geçersiz sunucu adresi. Yalnızca HTTPS desteklenir.",
             )
         val cleanToken = token.trim()
         if (cleanToken.isEmpty()) {
             return@withContext ApiResult.Failure(
-                message = "Erisim tokeni tanimli degil.",
+                message = "Erişim tokenı tanımlı değil.",
                 isUnauthorized = true,
             )
         }
@@ -180,7 +210,7 @@ class VergilApiClient(
                         )
                     } catch (ex: Exception) {
                         ApiResult.Failure(
-                            message = "Sunucu yaniti cozumlenemedi: ${ex.message ?: "gecersiz JSON"}",
+                            message = "Sunucu yanıtı çözümlenemedi: ${ex.message ?: "geçersiz JSON"}",
                             httpCode = response.code,
                         )
                     }
@@ -192,7 +222,7 @@ class VergilApiClient(
 
                 when (response.code) {
                     401 -> ApiResult.Failure(
-                        message = "Yetkisiz erisim (401). Tokeni kontrol edin.",
+                        message = "Yetkisiz erişim (401). Tokenı kontrol edin.",
                         httpCode = 401,
                         isUnauthorized = true,
                     )
@@ -200,7 +230,7 @@ class VergilApiClient(
                         val retrySec = parsedError?.retryAfterSec
                         val retryHint = if (retrySec != null) " (${retrySec}sn)" else ""
                         ApiResult.Failure(
-                            message = "Cok fazla hatali deneme (429)$retryHint.",
+                            message = "Çok fazla hatalı deneme (429)$retryHint.",
                             httpCode = 429,
                             isRateLimited = true,
                             retryAfterSec = retrySec,
@@ -219,12 +249,12 @@ class VergilApiClient(
             }
         } catch (_: IOException) {
             ApiResult.Failure(
-                message = "PC sunucusuna ulasilamiyor.",
+                message = "PC sunucusuna ulaşılamıyor.",
                 isNetworkError = true,
             )
         } catch (ex: Exception) {
             ApiResult.Failure(
-                message = ex.message ?: "Beklenmeyen baglanti hatasi.",
+                message = ex.message ?: "Beklenmeyen bağlantı hatası.",
                 isNetworkError = true,
             )
         }

@@ -8,6 +8,16 @@
     max_auth_failures: 5
     lockout_seconds: 900
 
+security:
+  allow_remote_start: false
+
+project_runners: {}
+# Example (disabled by default; strictly whitelisted command lists only):
+# project_runners:
+#   my-project:
+#     command: ["powershell", "-NoProfile", "-File", "./scripts/run.ps1"]
+#     cwd: null
+
 watch_roots:
   - "C:/Users/you/Projects"
 

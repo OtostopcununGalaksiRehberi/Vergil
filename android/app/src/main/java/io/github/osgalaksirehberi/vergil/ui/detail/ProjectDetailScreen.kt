@@ -81,6 +81,7 @@ fun ProjectDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    var showStartDialog by remember { mutableStateOf(false) }
     var showGracefulDialog by remember { mutableStateOf(false) }
     var showCancelGracefulDialog by remember { mutableStateOf(false) }
     var showForceDialog by remember { mutableStateOf(false) }
@@ -127,7 +128,7 @@ fun ProjectDetailScreen(
                 IconButton(onClick = { viewModel.toggleStar() }) {
                     Icon(
                         imageVector = if (state.isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = if (state.isStarred) "Yildizi kaldir" else "Yildizla",
+                        contentDescription = if (state.isStarred) "Yıldızı kaldır" else "Yıldızla",
                         tint = if (state.isStarred) VergilColors.StarGold else VergilColors.TextSecondary,
                     )
                 }
@@ -216,11 +217,19 @@ fun ProjectDetailScreen(
                     StatusCard(detail = detail, pollIntervalSec = state.pollIntervalSec)
                 }
 
-                if (detail.tier.equals("ralph", ignoreCase = true) && detail.allowRemoteStop) {
+                val showStopControls =
+                    detail.tier.equals("ralph", ignoreCase = true) && detail.allowRemoteStop
+                val showStartButton =
+                    detail.state.equals(ProjectState.IDLE, ignoreCase = true) && detail.canStart
+
+                if (showStopControls || showStartButton) {
                     item(key = "stop_controls") {
                         StopControlsCard(
                             detail = detail,
-                            isBusy = state.isStopInProgress,
+                            showStartButton = showStartButton,
+                            showStopControls = showStopControls,
+                            isBusy = state.isStopInProgress || state.isStartInProgress,
+                            onStartClick = { showStartDialog = true },
                             onGracefulClick = { showGracefulDialog = true },
                             onCancelGracefulClick = { showCancelGracefulDialog = true },
                             onForceClick = {
@@ -258,16 +267,48 @@ fun ProjectDetailScreen(
 
     val detail = state.detail
 
+    if (showStartDialog && detail != null) {
+        AlertDialog(
+            onDismissRequest = { showStartDialog = false },
+            containerColor = VergilColors.Card,
+            titleContentColor = VergilColors.TextPrimary,
+            textContentColor = VergilColors.TextSecondary,
+            title = { Text("Başlat") },
+            text = {
+                Text("Projeyi başlatmak istiyor musun?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showStartDialog = false
+                        viewModel.requestStart()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VergilColors.Emerald,
+                        contentColor = Color(0xFF041D10),
+                    ),
+                ) {
+                    Text("Başlat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDialog = false }) {
+                    Text("Vazgeç", color = VergilColors.TextSecondary)
+                }
+            },
+        )
+    }
+
     if (showGracefulDialog && detail != null) {
         AlertDialog(
             onDismissRequest = { showGracefulDialog = false },
             containerColor = VergilColors.Card,
             titleContentColor = VergilColors.TextPrimary,
             textContentColor = VergilColors.TextSecondary,
-            title = { Text("Hikaye Bitince Durdur") },
+            title = { Text("Hikâye Bitince Durdur") },
             text = {
                 Text(
-                    "${detail.name} icin uzak STOP.md olusturulacak. Mevcut hikaye tamamlandiginda Ralph dongusu guvenle durur.",
+                    "${detail.name} için uzak STOP.md oluşturulacak. Mevcut hikâye tamamlandığında Ralph döngüsü güvenle durur.",
                 )
             },
             confirmButton = {
@@ -286,7 +327,7 @@ fun ProjectDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showGracefulDialog = false }) {
-                    Text("Vazgec", color = VergilColors.TextSecondary)
+                    Text("Vazgeç", color = VergilColors.TextSecondary)
                 }
             },
         )
@@ -298,10 +339,10 @@ fun ProjectDetailScreen(
             containerColor = VergilColors.Card,
             titleContentColor = VergilColors.TextPrimary,
             textContentColor = VergilColors.TextSecondary,
-            title = { Text("Durdurmayi Iptal Et") },
+            title = { Text("Durdurmayı İptal Et") },
             text = {
                 Text(
-                    "${detail.name} icin Vergil tarafindan olusturulan uzak STOP.md dosyasi silinecek ve dongu devam edecek.",
+                    "${detail.name} için Vergil tarafından oluşturulan uzak STOP.md dosyası silinecek ve döngü devam edecek.",
                 )
             },
             confirmButton = {
@@ -315,7 +356,7 @@ fun ProjectDetailScreen(
                         contentColor = Color(0xFF061322),
                     ),
                 ) {
-                    Text("Iptal Et")
+                    Text("İptal Et")
                 }
             },
             dismissButton = {
@@ -333,11 +374,11 @@ fun ProjectDetailScreen(
             containerColor = VergilColors.Card,
             titleContentColor = VergilColors.Crimson,
             textContentColor = VergilColors.TextSecondary,
-            title = { Text("Aninda Kes (Acil)") },
+            title = { Text("Anında Kes (Acil)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Bu islem calisan surec agacini (PID ${detail.runner?.pid ?: "-"}) aninda zorla sonlandirir. Devam etmek icin asagiya tam olarak proje kodunu yazin:",
+                        "Bu işlem çalışan süreç ağacını (PID ${detail.runner?.pid ?: "-"}) anında zorla sonlandırır. Devam etmek için aşağıya tam olarak proje kodunu yazın:",
                     )
                     Surface(
                         color = VergilColors.TerminalSurface,
@@ -383,12 +424,12 @@ fun ProjectDetailScreen(
                         disabledContentColor = VergilColors.TextMuted,
                     ),
                 ) {
-                    Text("Aninda Kes")
+                    Text("Anında Kes")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showForceDialog = false }) {
-                    Text("Vazgec", color = VergilColors.TextSecondary)
+                    Text("Vazgeç", color = VergilColors.TextSecondary)
                 }
             },
         )
@@ -419,19 +460,19 @@ private fun StatusCard(
         DetailInfoRow(label = "Seviye", value = detail.tier.uppercase())
         if (runner != null) {
             val pidLabel = when {
-                runner.pid != null && runner.pidAlive -> "${runner.pid} (Canli)"
+                runner.pid != null && runner.pidAlive -> "${runner.pid} (Canlı)"
                 runner.pid != null -> "${runner.pid} (Durdu)"
                 else -> "-"
             }
             DetailInfoRow(label = "PID", value = pidLabel, mono = true)
             DetailInfoRow(
-                label = "Aktif Hikaye",
+                label = "Aktif Hikâye",
                 value = runner.activeStory?.takeIf { it.isNotBlank() } ?: "-",
                 mono = true,
             )
             if (!runner.quotaReset.isNullOrBlank()) {
                 DetailInfoRow(
-                    label = "Kota Sifirlama",
+                    label = "Kota Sıfırlama",
                     value = runner.quotaReset,
                     mono = true,
                 )
@@ -476,7 +517,10 @@ private fun StatusCard(
 @Composable
 private fun StopControlsCard(
     detail: ProjectDetailResponse,
+    showStartButton: Boolean,
+    showStopControls: Boolean,
     isBusy: Boolean,
+    onStartClick: () -> Unit,
     onGracefulClick: () -> Unit,
     onCancelGracefulClick: () -> Unit,
     onForceClick: () -> Unit,
@@ -484,66 +528,98 @@ private fun StopControlsCard(
     val isRemoteStopping =
         detail.state.equals(ProjectState.STOPPING, ignoreCase = true) &&
             (detail.runner?.stopMdRemote == true)
+    val canGracefulStop =
+        detail.state.equals(ProjectState.RUNNING, ignoreCase = true) ||
+            detail.state.equals(ProjectState.QUOTA_WAIT, ignoreCase = true)
     val isPidAlive = detail.runner?.pidAlive == true
 
     ObsidianCard {
         SectionHeader(title = "UZAK KONTROL")
         Spacer(modifier = Modifier.height(10.dp))
 
-        if (isRemoteStopping) {
+        if (showStartButton) {
             Button(
-                onClick = onCancelGracefulClick,
+                onClick = onStartClick,
                 enabled = !isBusy,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = VergilColors.Amber,
-                    contentColor = Color(0xFF1A1202),
+                    containerColor = VergilColors.Emerald,
+                    contentColor = Color(0xFF041D10),
+                    disabledContainerColor = VergilColors.CardElevated,
+                    disabledContentColor = VergilColors.TextMuted,
                 ),
             ) {
                 Text(
-                    text = "Durdurmayi Iptal Et",
+                    text = "Başlat",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-        } else {
-            Button(
-                onClick = onGracefulClick,
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VergilColors.Amber,
-                    contentColor = Color(0xFF1A1202),
-                ),
-            ) {
-                Text(
-                    text = "Hikaye Bitince Durdur",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (showStopControls) {
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (showStopControls) {
+            if (isRemoteStopping) {
+                Button(
+                    onClick = onCancelGracefulClick,
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VergilColors.Amber,
+                        contentColor = Color(0xFF1A1202),
+                        disabledContainerColor = VergilColors.CardElevated,
+                        disabledContentColor = VergilColors.TextMuted,
+                    ),
+                ) {
+                    Text(
+                        text = "Durdurmayı İptal Et",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onGracefulClick,
+                    enabled = !isBusy && canGracefulStop,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VergilColors.Amber,
+                        contentColor = Color(0xFF1A1202),
+                        disabledContainerColor = VergilColors.CardElevated,
+                        disabledContentColor = VergilColors.TextMuted,
+                    ),
+                ) {
+                    Text(
+                        text = "Hikâye Bitince Durdur",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
 
-        OutlinedButton(
-            onClick = onForceClick,
-            enabled = !isBusy && isPidAlive,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isPidAlive) VergilColors.Crimson else VergilColors.Border,
-            ),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = VergilColors.Crimson,
-                disabledContentColor = VergilColors.TextMuted,
-            ),
-        ) {
-            Text(
-                text = "Aninda Kes (Acil)",
-                style = MaterialTheme.typography.labelLarge,
-            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onForceClick,
+                enabled = !isBusy && isPidAlive,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isPidAlive) VergilColors.Crimson else VergilColors.Border,
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = VergilColors.Crimson,
+                    disabledContentColor = VergilColors.TextMuted,
+                ),
+            ) {
+                Text(
+                    text = "Anında Kes (Acil)",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
         }
     }
 }
@@ -560,7 +636,7 @@ private fun BmadCard(bmad: BmadInfo) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             SectionHeader(
-                title = "BMAD ILERLEME",
+                title = "BMAD İLERLEME",
                 modifier = Modifier.weight(1f),
             )
             Text(
@@ -580,6 +656,7 @@ private fun BmadCard(bmad: BmadInfo) {
                 .clip(RoundedCornerShape(999.dp)),
             color = VergilColors.IceBlue,
             trackColor = VergilColors.Border,
+            drawStopIndicator = {},
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -588,8 +665,8 @@ private fun BmadCard(bmad: BmadInfo) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             BmadMetricChip(label = "Tamam", count = bmad.done, color = VergilColors.Emerald)
-            BmadMetricChip(label = "Inceleme", count = bmad.review, color = VergilColors.IceBlue)
-            BmadMetricChip(label = "Suruyor", count = bmad.inProgress, color = VergilColors.Amber)
+            BmadMetricChip(label = "İnceleme", count = bmad.review, color = VergilColors.IceBlue)
+            BmadMetricChip(label = "Sürüyor", count = bmad.inProgress, color = VergilColors.Amber)
             BmadMetricChip(label = "Bekleyen", count = bmad.backlog, color = VergilColors.TextSecondary)
         }
 
@@ -597,7 +674,7 @@ private fun BmadCard(bmad: BmadInfo) {
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = VergilColors.Border)
             Spacer(modifier = Modifier.height(8.dp))
-            DetailInfoRow(label = "Siradaki Hikaye", value = bmad.nextStory, mono = true)
+            DetailInfoRow(label = "Sıradaki Hikâye", value = bmad.nextStory, mono = true)
         }
     }
 }
@@ -629,7 +706,7 @@ private fun LiveEventsCard(events: List<LiveEvent>) {
         containerColor = VergilColors.TerminalSurface,
         borderColor = VergilColors.Border,
     ) {
-        SectionHeader(title = "CANLI AKIS")
+        SectionHeader(title = "CANLI AKIŞ")
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             events.forEach { ev ->
@@ -688,7 +765,7 @@ private fun GitCard(git: GitInfo) {
                     border = BorderStroke(1.dp, VergilColors.Amber.copy(alpha = 0.35f)),
                 ) {
                     Text(
-                        text = "${git.dirtyCount} degisiklik",
+                        text = "${git.dirtyCount} değişiklik",
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = VergilColors.Amber,

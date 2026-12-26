@@ -63,6 +63,10 @@ def test_public_docs_disabled_and_all_routes_require_auth(tmp_path: Path):
     assert r_stop.status_code == 401
     assert r_stop.json() == {"error": "unauthorized"}
 
+    r_start = client.post("/api/v1/projects/alpha/start")
+    assert r_start.status_code == 401
+    assert r_start.json() == {"error": "unauthorized"}
+
     # Even with valid auth, public docs endpoints must not exist
     headers = {"Authorization": f"Bearer {TEST_TOKEN}"}
     for doc_path in ("/docs", "/redoc", "/openapi.json"):
@@ -181,3 +185,9 @@ def test_path_traversal_and_raw_paths_rejected(tmp_path: Path):
             json={"mode": "graceful"},
         )
         assert stop_resp.status_code in (400, 404)
+
+        start_resp = client.post(
+            f"/api/v1/projects/{bad_slug}/start",
+            headers=headers,
+        )
+        assert start_resp.status_code in (400, 403, 404)

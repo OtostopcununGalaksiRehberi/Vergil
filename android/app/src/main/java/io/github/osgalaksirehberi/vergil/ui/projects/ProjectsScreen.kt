@@ -159,7 +159,7 @@ fun ProjectsScreen(
 
                 if (state.quotas.isNotEmpty()) {
                     item(key = "quota_header") {
-                        SectionHeader(title = "KOTA & BAKIYE")
+                        SectionHeader(title = "KOTA & BAKİYE")
                     }
                     item(key = "quota_card") {
                         QuotaCard(quotas = state.quotas)
@@ -194,16 +194,16 @@ fun ProjectsScreen(
                     item(key = "empty_projects") {
                         ObsidianCard {
                             Text(
-                                text = "Proje bulunamadi",
+                                text = "Proje bulunamadı",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = VergilColors.TextPrimary,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = if (state.isOnline) {
-                                    "Izlenen dizinlerde proje gorunmuyor."
+                                    "İzlenen dizinlerde proje görünmüyor."
                                 } else {
-                                    "Onbellekte kayitli proje yok. Baglantiyi kontrol edip tekrar deneyin."
+                                    "Önbellekte kayıtlı proje yok. Bağlantıyı kontrol edip tekrar deneyin."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = VergilColors.TextSecondary,
@@ -292,6 +292,7 @@ private fun QuotaProgressLine(
                 .clip(RoundedCornerShape(999.dp)),
             color = accent,
             trackColor = VergilColors.Border,
+            drawStopIndicator = {},
         )
         Text(
             text = "%$clamped",
@@ -392,7 +393,7 @@ private fun ProjectRowCard(
                 }
 
                 val metaParts = buildList {
-                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikaye $it") }
+                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikâye $it") }
                     if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
                         add("BMAD ${project.bmadDone}/${project.bmadTotal}")
                     }
@@ -427,7 +428,7 @@ private fun ProjectRowCard(
             ) {
                 Icon(
                     imageVector = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = if (isStarred) "Widget yildizini kaldir" else "Widget icin yildizla",
+                    contentDescription = if (isStarred) "Widget yıldızını kaldır" else "Widget için yıldızla",
                     tint = if (isStarred) VergilColors.StarGold else VergilColors.TextMuted,
                 )
             }

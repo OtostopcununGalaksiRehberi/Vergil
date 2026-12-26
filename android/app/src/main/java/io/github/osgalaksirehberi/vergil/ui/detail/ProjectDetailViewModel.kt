@@ -23,6 +23,7 @@ data class ProjectDetailUiState(
     val errorMessage: String? = null,
     val isStarred: Boolean = false,
     val pollIntervalSec: Int = 5,
+    val isStartInProgress: Boolean = false,
     val isStopInProgress: Boolean = false,
     val actionFeedback: String? = null,
     val actionFeedbackIsError: Boolean = false,
@@ -90,6 +91,40 @@ class ProjectDetailViewModel(
         }
     }
 
+    fun requestStart() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isStartInProgress = true,
+                    actionFeedback = null,
+                    actionFeedbackIsError = false,
+                )
+            }
+            when (val res = repository.startProject(slug = slug)) {
+                is ApiResult.Success -> {
+                    val pidSuffix = res.data.pid?.let { " (PID $it)" }.orEmpty()
+                    _uiState.update {
+                        it.copy(
+                            isStartInProgress = false,
+                            actionFeedback = "Proje başlatıldı$pidSuffix.",
+                            actionFeedbackIsError = false,
+                        )
+                    }
+                    refresh(isManual = false)
+                }
+                is ApiResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            isStartInProgress = false,
+                            actionFeedback = res.message,
+                            actionFeedbackIsError = true,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun requestGracefulStop() {
         executeStop(mode = StopMode.GRACEFUL, confirmSlug = null)
     }
@@ -118,10 +153,10 @@ class ProjectDetailViewModel(
             when (val res = repository.stopProject(slug = slug, mode = mode, confirmSlug = confirmSlug)) {
                 is ApiResult.Success -> {
                     val msg = when (mode) {
-                        StopMode.GRACEFUL -> "Durdurma istegi gonderildi (${res.data.newState})."
-                        StopMode.CANCEL_GRACEFUL -> "Durdurma istegi iptal edildi (${res.data.newState})."
-                        StopMode.FORCE -> "Surec aninda sonlandirildi (${res.data.newState})."
-                        else -> res.data.detail.ifBlank { "Islem tamamlandi." }
+                        StopMode.GRACEFUL -> "Durdurma isteği gönderildi (${res.data.newState})."
+                        StopMode.CANCEL_GRACEFUL -> "Durdurma isteği iptal edildi (${res.data.newState})."
+                        StopMode.FORCE -> "Süreç anında sonlandırıldı (${res.data.newState})."
+                        else -> res.data.detail.ifBlank { "İşlem tamamlandı." }
                     }
                     _uiState.update {
                         it.copy(

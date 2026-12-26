@@ -57,6 +57,24 @@ class VergilApiClientTest {
             assertEquals("POST", recordedStop.method)
             assertEquals("/api/v1/projects/UCB/stop", recordedStop.path)
 
+            // 2b. Start POST (empty body)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"ok":true,"slug":"UCB","pid":15240,"log_path":".verify/ralph/vergil-runner.log"}"""),
+            )
+            val start = client.postProjectStart(
+                baseUrl = baseUrl,
+                token = "my-secret-token",
+                slug = "UCB",
+            )
+            assertTrue(start is ApiResult.Success)
+            assertEquals(15240, (start as ApiResult.Success).data.pid)
+            val recordedStart = server.takeRequest()
+            assertEquals("POST", recordedStart.method)
+            assertEquals("/api/v1/projects/UCB/start", recordedStart.path)
+            assertEquals("", recordedStart.body.readUtf8())
+
             // 3. Unauthorized 401
             server.enqueue(
                 MockResponse()
