@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vergil-server"
+version = "1.0.0"
+description = "Vergil PC backend — remote monitor and safe kill-switch for local AI & Git workflows"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "PyYAML>=6.0",
+    "httpx>=0.27.0",
+    "psutil>=6.0.0",
+    "qrcode>=7.4.2",
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+vergil = "vergil_server.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["vergil_server*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

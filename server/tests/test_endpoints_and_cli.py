@@ -1,0 +1,347 @@
+"""End-to-end tests for all 5 API v1 endpoints, config validation, and CLI commands."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import psutil
+import pytest
+from fastapi.testclient import TestClient
+
+from vergil_server import __version__, cli
+from vergil_server.app import create_app
+from vergil_server.collectors.projects import ProjectCollector
+from vergil_server.collectors.quotas import QuotaCollector
+from vergil_server.collectors.stats import StatsCollector
+from vergil_server.config import (
+    AntigravityStatsConfig,
+    ConfigError,
+    DeepSeekConfig,
+    ServerConfig,
+    VergilConfig,
+    load_config,
+    parse_config,
+)
+
+TEST_TOKEN = "f" * 64
+
+
+class _StubProc:
+    def __init__(self, pid: int, create_time: float):
+        self.pid = pid
+        self._ct = create_time
+
+    def is_running(self) -> bool:
+        return True
+
+    def status(self) -> str:
+        return psutil.STATUS_RUNNING
+
+    def create_time(self) -> float:
+        return self._ct
+
+
+def test_all_five_endpoints_match_api_v1_contract(tmp_path: Path):
+    now_dt = datetime(2026, 12, 26, 21, 10, 0, tzinfo=timezone(timedelta(hours=3)))
+    proc_start = now_dt - timedelta(hours=3)
+
+    # Set up mocked project workspace
+    root = tmp_path / "projects"
+    proj = root / "UCB"
+    ralph_dir = proj / ".verify" / "ralph"
+    (ralph_dir / "runs").mkdir(parents=True)
+    (proj / ".git").mkdir()
+    (proj / "sprint-status.yaml").write_text(
+        """
+development_status:
+  2-1a-init: done
+  2-1b-core: done
+  2-2a-sub: review
+  2-2b-ui: in-progress
+  2-3a-next: ready-for-dev
+""",
+        encoding="utf-8",
+    )
+    (ralph_dir / "watch-state.json").write_text(
+        json.dumps(
+            {
+                "pid": 14820,
+                "pid_started_at": proc_start.isoformat(),
+                "active_story": "2-2b",
+                "last_activity_at": (now_dt - timedelta(seconds=12)).isoformat(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    (ralph_dir / "runs" / "latest.jsonl").write_text(
+        json.dumps(
+            {
+                "timestamp": (now_dt - timedelta(minutes=6)).isoformat(),
+                "kind": "tool",
+                "tool": "cargo test",
+                "status": "ok",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Set up mocked Antigravity transcript + DeepSeek ledger
+    brain = tmp_path / "brain"
+    logs_dir = brain / "session-abc" / ".system_generated" / "logs"
+    logs_dir.mkdir(parents=True)
+    (logs_dir / "transcript_full.jsonl").write_text(
+        json.dumps(
+            {
+                "response_id": "r1",
+                "step_index": 1,
+                "created_at": now_dt.isoformat(),
+                "model": "gemini-4-neon-high",
+                "input_tokens": 100_000,
+                "cache_read_tokens": 350_000,
+                "output_tokens": 50_000,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    ledger = tmp_path / "state" / "usage-ledger.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(
+        json.dumps(
+            {
+                "timestamp": now_dt.isoformat(),
+                "model": "deepseek-chat",
+                "cache_miss_tokens": 100_000,
+                "cache_hit_tokens": 300_000,
+                "output_tokens": 50_000,
+                "cost_usd": 0.14,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    cfg = VergilConfig(
+        server=ServerConfig(auth_token=TEST_TOKEN, allow_remote_stop=True),
+        watch_roots=[root],
+        antigravity_stats=AntigravityStatsConfig(
+            roots=[brain],
+            cache_file=tmp_path / "state" / "stats-cache.json",
+        ),
+        deepseek=DeepSeekConfig(
+            usage_ledger_file=ledger,
+            daily_baseline_file=tmp_path / "state" / "daily.json",
+        ),
+    )
+
+    def fake_git(_dir: Path, args: list[str]) -> str:
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return "feat/epic-2\n"
+        if args[:2] == ["status", "--porcelain"]:
+            return " M a.rs\n M b.rs\n"
+        if args[0] == "log":
+            return "76773cc\x1ffeat(2-2a): subtitle delay\x1f2026-12-26T11:30:00+03:00\n"
+        return ""
+
+    proj_collector = ProjectCollector(
+        cfg,
+        now_fn=lambda: now_dt,
+        process_factory=lambda pid: _StubProc(pid, proc_start.timestamp()),
+        git_runner=fake_git,
+    )
+    quota_collector = QuotaCollector(
+        cfg,
+        now_fn=lambda: now_dt,
+        agy_runner=lambda: (
+            "Gemini Models\tFive Hour Limit Remaining\t78%\t2026-12-26T14:20:00+03:00\n"
+            "Gemini Models\tWeekly Limit Remaining\t89%\t\n"
+        ),
+        deepseek_fetcher=lambda _: 4.82,
+        secret_reader=lambda _: "sk-mock",
+    )
+    stats_collector = StatsCollector(cfg, now_fn=lambda: now_dt)
+
+    app = create_app(
+        cfg,
+        project_collector=proj_collector,
+        quota_collector=quota_collector,
+        stats_collector=stats_collector,
+        now_fn=lambda: now_dt,
+    )
+    client = TestClient(app)
+    headers = {"Authorization": f"Bearer {TEST_TOKEN}"}
+
+    # 1. GET /api/v1/health
+    r1 = client.get("/api/v1/health", headers=headers)
+    assert r1.status_code == 200
+    assert r1.json() == {
+        "ok": True,
+        "version": __version__,
+        "server_time": now_dt.isoformat(timespec="seconds"),
+        "allow_remote_stop": True,
+    }
+
+    # 2. GET /api/v1/overview
+    r2 = client.get("/api/v1/overview", headers=headers)
+    assert r2.status_code == 200
+    ov = r2.json()
+    assert ov["generated_at"] == now_dt.isoformat(timespec="seconds")
+    assert len(ov["quotas"]) == 2
+    assert {q["kind"] for q in ov["quotas"]} == {"dual_bar", "metric"}
+    assert len(ov["projects"]) == 1
+    p0 = ov["projects"][0]
+    assert p0["slug"] == "UCB"
+    assert p0["tier"] == "ralph"
+    assert p0["state"] == "RUNNING"
+    assert p0["branch"] == "feat/epic-2"
+    assert p0["dirty_count"] == 2
+    assert p0["active_story"] == "2-2b"
+
+    # 3. GET /api/v1/projects/{slug}
+    r3 = client.get("/api/v1/projects/UCB", headers=headers)
+    assert r3.status_code == 200
+    det = r3.json()
+    assert det["slug"] == "UCB"
+    assert det["tier"] == "ralph"
+    assert det["state"] == "RUNNING"
+    assert det["allow_remote_stop"] is True
+    assert det["runner"]["pid"] == 14820
+    assert det["runner"]["pid_alive"] is True
+    assert det["bmad"]["next_story"] == "2-3a"
+    assert det["live_events"][0]["text"] == "cargo test (ok)"
+    assert det["git"]["commits"][0]["hash"] == "76773cc"
+
+    # 4. POST /api/v1/projects/{slug}/stop
+    r4 = client.post(
+        "/api/v1/projects/UCB/stop",
+        headers=headers,
+        json={"mode": "graceful", "confirm_slug": "UCB"},
+    )
+    assert r4.status_code == 200
+    assert r4.json()["ok"] is True
+    assert r4.json()["mode"] == "graceful"
+    assert r4.json()["new_state"] == "STOPPING"
+
+    r4_cancel = client.post(
+        "/api/v1/projects/UCB/stop",
+        headers=headers,
+        json={"mode": "cancel_graceful"},
+    )
+    assert r4_cancel.status_code == 200
+    assert r4_cancel.json()["new_state"] == "RUNNING"
+
+    # 5. GET /api/v1/stats?range=7d|30d|all
+    for rng in ("7d", "30d", "all"):
+        r5 = client.get(f"/api/v1/stats?range={rng}", headers=headers)
+        assert r5.status_code == 200
+        st = r5.json()
+        assert st["range"] == rng
+        assert st["note"] == "Bu PC uzerindeki yerel kayitlar"
+        assert [c["id"] for c in st["cards"]] == ["antigravity", "deepseek_api"]
+
+    # Invalid range rejected
+    assert client.get("/api/v1/stats?range=99d", headers=headers).status_code == 400
+
+
+def test_config_validation_and_tilde_expansion(tmp_path: Path):
+    cfg = parse_config(
+        {
+            "watch_roots": ["~/Projects"],
+            "modules": {"git": True, "ralph": False},
+        }
+    )
+    assert cfg.watch_roots[0] == (Path.home() / "Projects").resolve(strict=False)
+    assert cfg.modules.ralph is False
+    assert cfg.antigravity_stats.cache_file == Path.home() / ".vergil" / "stats-cache.json"
+
+    with pytest.raises(ConfigError):
+        parse_config({"modules": {"unknown_mod": True}})
+
+    with pytest.raises(ConfigError):
+        parse_config({"server": {"port": 99999}})
+
+
+def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):
+    cfg_path = tmp_path / "config.yaml"
+    watch_dir = tmp_path / "my_projects"
+    watch_dir.mkdir()
+
+    answers = iter(
+        [
+            str(watch_dir),  # watch_roots
+            "y",  # git
+            "y",  # bmad
+            "y",  # ralph
+            "y",  # agy
+            "y",  # deepseek
+            "y",  # antigravity_stats
+            "y",  # allow_remote_stop
+            "y",  # accept detected Tailscale Funnel URL
+        ]
+    )
+
+    args = argparse.Namespace(config=str(cfg_path), force=True)
+    rc = cli.cmd_init(
+        args,
+        input_fn=lambda _: next(answers),
+        funnel_detector=lambda: "https://demo-pc.tailnet.ts.net",
+    )
+    assert rc == 0
+    assert cfg_path.is_file()
+
+    loaded = load_config(cfg_path)
+    assert len(loaded.server.auth_token) == 64
+    assert loaded.server.public_url == "https://demo-pc.tailnet.ts.net"
+    assert loaded.watch_roots == [watch_dir.resolve()]
+
+    # Verify QR payload schema
+    qr_json = json.loads(cli.build_qr_payload(loaded.server.public_url, loaded.server.auth_token))
+    assert qr_json == {
+        "v": 1,
+        "app": "vergil",
+        "url": "https://demo-pc.tailnet.ts.net",
+        "token": loaded.server.auth_token,
+    }
+
+    # Verify `vergil qr` works with generated config
+    assert cli.cmd_qr(argparse.Namespace(config=str(cfg_path))) == 0
+    out = capsys.readouterr().out
+    assert "https://demo-pc.tailnet.ts.net" in out
+
+    # Verify Windows Task Scheduler install/uninstall commands
+    invoked: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        invoked.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
+
+    assert (
+        cli.cmd_service(
+            argparse.Namespace(service_action="install", config=str(cfg_path)),
+            platform="win32",
+            runner=fake_run,
+        )
+        == 0
+    )
+    assert invoked[0][0:4] == ["schtasks", "/Create", "/TN", cli.TASK_NAME]
+    assert "/SC" in invoked[0] and "ONLOGON" in invoked[0]
+    assert "/DELAY" in invoked[0] and "0000:30" in invoked[0]
+    tr_idx = invoked[0].index("/TR") + 1
+    assert "pythonw" in invoked[0][tr_idx].lower()
+    assert "-m vergil_server.cli run" in invoked[0][tr_idx]
+
+    assert (
+        cli.cmd_service(
+            argparse.Namespace(service_action="uninstall", config=str(cfg_path)),
+            platform="win32",
+            runner=fake_run,
+        )
+        == 0
+    )
+    assert invoked[1] == ["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]
