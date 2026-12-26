@@ -1,0 +1,316 @@
+package io.github.osgalaksirehberi.vergil.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.osgalaksirehberi.vergil.data.model.ProjectState
+import io.github.osgalaksirehberi.vergil.ui.theme.VergilColors
+
+@Composable
+fun ObsidianCard(
+    modifier: Modifier = Modifier,
+    containerColor: Color = VergilColors.Card,
+    borderColor: Color = VergilColors.Border,
+    contentPadding: PaddingValues = PaddingValues(14.dp),
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val border = BorderStroke(1.dp, borderColor)
+    val colors = CardDefaults.cardColors(containerColor = containerColor)
+
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            colors = colors,
+            border = border,
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+    } else {
+        Card(
+            modifier = modifier.fillMaxWidth(),
+            shape = shape,
+            colors = colors,
+            border = border,
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(modifier = Modifier.padding(contentPadding), content = content)
+        }
+    }
+}
+
+@Composable
+fun SectionHeader(
+    title: String,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = VergilColors.TextMuted,
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun ConnectionStatusPill(
+    isOnline: Boolean,
+    needsConfiguration: Boolean = false,
+) {
+    val (dotColor, bgColor, textColor, label) = when {
+        needsConfiguration -> Quad(
+            VergilColors.Amber,
+            VergilColors.AmberMuted,
+            VergilColors.Amber,
+            "Kurulum",
+        )
+        isOnline -> Quad(
+            VergilColors.Emerald,
+            VergilColors.EmeraldMuted,
+            VergilColors.Emerald,
+            "PC Acik",
+        )
+        else -> Quad(
+            VergilColors.Crimson,
+            VergilColors.CrimsonMuted,
+            VergilColors.Crimson,
+            "Cevrimdisi",
+        )
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+fun ProjectStateBadge(
+    state: String,
+    modifier: Modifier = Modifier,
+) {
+    val accent = stateAccentColor(state)
+    val bg = stateBackgroundColor(state)
+
+    Surface(
+        modifier = modifier,
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+            Text(
+                text = ProjectState.labelTr(state),
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+fun StaleTag(
+    text: String = "Eski veri",
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = VergilColors.AmberMuted.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, VergilColors.Amber.copy(alpha = 0.35f)),
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = VergilColors.Amber,
+        )
+    }
+}
+
+@Composable
+fun OfflineBanner(
+    message: String,
+    cachedTimeLabel: String?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ObsidianCard(
+        modifier = modifier,
+        containerColor = Color(0xFF191D26),
+        borderColor = VergilColors.Amber.copy(alpha = 0.35f),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Cevrimdisi — Onbellek gosteriliyor",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VergilColors.Amber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = buildString {
+                    append(message)
+                    if (!cachedTimeLabel.isNullOrBlank()) {
+                        append(" • Son veri: ")
+                        append(cachedTimeLabel)
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VergilColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedButton(
+                onClick = onRetry,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                border = BorderStroke(1.dp, VergilColors.IceBlue.copy(alpha = 0.6f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.IceBlue),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(
+                    text = "Tekrar Dene",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SetupPromptCard(
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ObsidianCard(
+        modifier = modifier,
+        borderColor = VergilColors.IceBlue.copy(alpha = 0.4f),
+    ) {
+        Text(
+            text = "Vergil PC Sunucusunu Bagla",
+            style = MaterialTheme.typography.titleMedium,
+            color = VergilColors.TextPrimary,
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Canli proje durumu, kota ve istatistikleri gormek icin Ayarlar'dan QR kod okutun veya HTTPS sunucu bilgilerini girin.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = VergilColors.TextSecondary,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onOpenSettings,
+            border = BorderStroke(1.dp, VergilColors.IceBlue),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.IceBlue),
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Text(text = "Ayarlara Git")
+        }
+    }
+}
+
+fun severityColor(severity: String): Color = when (severity.lowercase()) {
+    "danger" -> VergilColors.Crimson
+    "warn" -> VergilColors.Amber
+    else -> VergilColors.IceBlue
+}
+
+fun stateAccentColor(state: String): Color = when (state.uppercase()) {
+    ProjectState.RUNNING -> VergilColors.Emerald
+    ProjectState.STOPPING -> VergilColors.Amber
+    ProjectState.QUOTA_WAIT -> VergilColors.Amber
+    ProjectState.BLOCKED -> VergilColors.Crimson
+    else -> VergilColors.TextSecondary
+}
+
+fun stateBackgroundColor(state: String): Color = when (state.uppercase()) {
+    ProjectState.RUNNING -> VergilColors.EmeraldMuted
+    ProjectState.STOPPING -> VergilColors.AmberMuted
+    ProjectState.QUOTA_WAIT -> VergilColors.AmberMuted
+    ProjectState.BLOCKED -> VergilColors.CrimsonMuted
+    else -> VergilColors.CardElevated
+}
+
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
