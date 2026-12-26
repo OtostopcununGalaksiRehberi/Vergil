@@ -15,7 +15,7 @@ Kod klonlamanıza, Python kurmanıza veya APK derlemenize gerek yoktur.
 
 ### 1. Windows PC Kurulumu (`vergil.exe`)
 
-1. Bu deponun **Releases** sayfasından en güncel **`vergil.exe`** dosyasını indirin ve kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
+1. Bu deponun [**Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirin ve kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
 2. **`vergil.exe`** dosyasına çift tıklayın. Kurulum sihirbazı tüm adımları otomatik olarak yönlendirir:
    - **Tailscale Kurulumu:** Bilgisayarda Tailscale yoksa onayınızla `winget` üzerinden otomatik kurar (veya indirme sayfasını tarayıcıda açar).
    - **Tailscale Girişi:** Oturum açık değilse tarayıcıda giriş ekranını açar ve bağlantı kurulana kadar bekler.
@@ -27,7 +27,7 @@ Kod klonlamanıza, Python kurmanıza veya APK derlemenize gerek yoktur.
 
 ### 2. Android Kurulumu (`vergil.apk`)
 
-1. **Releases** sayfasından **`vergil.apk`** dosyasını telefonunuza indirip kurun.
+1. [**Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından **`vergil.apk`** dosyasını telefonunuza indirip kurun.
 2. Vergil uygulamasını açın → **Ayarlar → QR Tara** seçeneğine dokunun.
 3. Bilgisayar tarayıcınızda açılan QR kodunu okutun — bağlantı adresi ve güvenlik anahtarı otomatik olarak kaydedilir.
 
