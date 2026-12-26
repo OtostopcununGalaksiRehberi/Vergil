@@ -288,10 +288,15 @@ def test_config_validation_and_tilde_expansion(tmp_path: Path):
     assert loaded_bom.project_runners["demo"].cwd is None
 
 
-def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):
+def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys, monkeypatch):
     cfg_path = tmp_path / "config.yaml"
     watch_dir = tmp_path / "my_projects"
     watch_dir.mkdir()
+    fake_appdata = tmp_path / "AppData" / "Roaming"
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
 
     answers = iter(
         [
@@ -335,27 +340,93 @@ def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     assert "https://demo-pc.tailnet.ts.net" in out
 
-    # Verify Windows Task Scheduler install/uninstall commands
+    # Verify zero-admin Windows Startup folder install (dev mode, python.exe + VBS window style 0)
     invoked: list[list[str]] = []
+    popens: list[list[str]] = []
+    health_checks = {"count": 0}
 
     def fake_run(cmd, **kwargs):
         invoked.append(cmd)
-        return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
+        # Simulate absent legacy scheduled task on uninstall -> should still succeed
+        return SimpleNamespace(returncode=1, stdout="", stderr="ERROR: The system cannot find the file specified.")
+
+    def fake_health(port: int, token: str | None) -> bool:
+        health_checks["count"] += 1
+        assert port == 8787
+        assert token == loaded.server.auth_token
+        return health_checks["count"] >= 2
+
+    expected_startup_vbs = (
+        fake_appdata
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+        / "VergilServer.vbs"
+    )
+    assert cli.get_startup_vbs_path() == expected_startup_vbs
 
     assert (
         cli.cmd_service(
-            argparse.Namespace(service_action="install", config=str(cfg_path)),
+            argparse.Namespace(service_action="install", config=str(cfg_path), no_start=False),
             platform="win32",
             runner=fake_run,
+            popen_fn=lambda cmd, **kwargs: popens.append(cmd),
+            sleep_fn=lambda _: None,
+            health_checker=fake_health,
+            frozen=False,
         )
         == 0
     )
-    assert invoked[0][0:4] == ["schtasks", "/Create", "/TN", cli.TASK_NAME]
-    assert "/SC" in invoked[0] and "ONLOGON" in invoked[0]
-    assert "/DELAY" in invoked[0] and "0000:30" in invoked[0]
-    tr_idx = invoked[0].index("/TR") + 1
-    assert "pythonw" in invoked[0][tr_idx].lower()
-    assert "-m vergil_server.cli run" in invoked[0][tr_idx]
+    # Zero schtasks invocations on install!
+    assert invoked == []
+    assert expected_startup_vbs.is_file()
+    vbs_text = expected_startup_vbs.read_text(encoding="utf-16" if not str(expected_startup_vbs).isascii() else "ascii")
+    assert "pythonw.exe" not in vbs_text.lower()
+    assert "-m vergil_server.cli run --config " in vbs_text
+    assert str(cfg_path.resolve(strict=False)) in vbs_text
+    assert "WshShell.Run cmd, 0, False" in vbs_text
+    assert popens == [["wscript.exe", "//nologo", str(expected_startup_vbs)]]
+    out_install = capsys.readouterr().out
+    assert "is live at http://127.0.0.1:8787/api/v1/health" in out_install
+
+    # Verify --no-start skips background launch
+    popens.clear()
+    assert (
+        cli.cmd_service(
+            argparse.Namespace(service_action="install", config=str(cfg_path), no_start=True),
+            platform="win32",
+            runner=fake_run,
+            popen_fn=lambda cmd, **kwargs: popens.append(cmd),
+            sleep_fn=lambda _: None,
+            health_checker=lambda *_: False,
+            frozen=False,
+        )
+        == 0
+    )
+    assert popens == []
+
+    # Verify already-live server is not started twice
+    assert (
+        cli.cmd_service(
+            argparse.Namespace(service_action="install", config=str(cfg_path), no_start=False),
+            platform="win32",
+            runner=fake_run,
+            popen_fn=lambda cmd, **kwargs: popens.append(cmd),
+            sleep_fn=lambda _: None,
+            health_checker=lambda *_: True,
+            frozen=False,
+        )
+        == 0
+    )
+    assert popens == []
+    assert "already live" in capsys.readouterr().out
+
+    # Create legacy ~/.vergil/start-vergil.vbs and confirm uninstall cleans up both + legacy task best-effort
+    legacy_vbs = fake_home / ".vergil" / "start-vergil.vbs"
+    legacy_vbs.parent.mkdir(parents=True, exist_ok=True)
+    legacy_vbs.write_text("legacy", encoding="ascii")
 
     assert (
         cli.cmd_service(
@@ -365,7 +436,9 @@ def test_cli_init_qr_and_service_commands(tmp_path: Path, capsys):
         )
         == 0
     )
-    assert invoked[1] == ["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]
+    assert not expected_startup_vbs.exists()
+    assert not legacy_vbs.exists()
+    assert invoked == [["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]]
 
 
 def test_find_config_path_dev_and_frozen(tmp_path: Path, monkeypatch):
@@ -454,47 +527,123 @@ def test_tailscale_locator_and_funnel_url_extraction(tmp_path: Path):
 def test_frozen_service_install_and_uninstall_vbs(tmp_path: Path, monkeypatch):
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text("server:\n  port: 8787\n", encoding="utf-8")
-    vbs_path = tmp_path / ".vergil" / "start-vergil.vbs"
+    fake_appdata = tmp_path / "AppData" / "Roaming"
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    vbs_path = (
+        fake_appdata
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+        / "VergilServer.vbs"
+    )
     fake_exe = tmp_path / "vergil.exe"
     fake_exe.write_text("stub", encoding="utf-8")
 
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     monkeypatch.setattr("sys.frozen", True, raising=False)
     monkeypatch.setattr("sys.executable", str(fake_exe))
 
     invoked: list[list[str]] = []
+    popens: list[list[str]] = []
+    checks = {"n": 0}
 
     def fake_run(cmd, **kwargs):
         invoked.append(cmd)
         return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
 
+    def fake_health(_port: int, _token: str | None) -> bool:
+        checks["n"] += 1
+        return checks["n"] >= 2
+
     rc_install = cli.cmd_service(
         argparse.Namespace(service_action="install", config=str(cfg_path)),
         platform="win32",
         runner=fake_run,
-        vbs_path=vbs_path,
+        popen_fn=lambda cmd, **kwargs: popens.append(cmd),
+        sleep_fn=lambda _: None,
+        health_checker=fake_health,
     )
     assert rc_install == 0
     assert vbs_path.is_file()
+    assert invoked == []  # No schtasks needed for install
+    assert popens == [["wscript.exe", "//nologo", str(vbs_path)]]
 
     vbs_text = vbs_path.read_text(encoding="ascii")
     assert str(fake_exe.resolve(strict=False)) in vbs_text
     assert str(cfg_path.resolve(strict=False)) in vbs_text
     assert " run --config " in vbs_text
+    assert "-m vergil_server.cli" not in vbs_text
     assert "WshShell.Run cmd, 0, False" in vbs_text
-
-    tr_idx = invoked[0].index("/TR") + 1
-    assert invoked[0][tr_idx].startswith("wscript.exe //nologo ")
-    assert str(vbs_path.resolve(strict=False)) in invoked[0][tr_idx]
 
     rc_uninstall = cli.cmd_service(
         argparse.Namespace(service_action="uninstall", config=str(cfg_path)),
         platform="win32",
         runner=fake_run,
-        vbs_path=vbs_path,
     )
     assert rc_uninstall == 0
-    assert invoked[1] == ["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]
+    assert invoked == [["schtasks", "/Delete", "/TN", cli.TASK_NAME, "/F"]]
     assert not vbs_path.exists()
+
+
+def test_cmd_run_headless_none_stdio_fallback_and_uvicorn_logging(tmp_path: Path, monkeypatch):
+    import logging
+    import sys
+    import uvicorn
+
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"server:\n  host: '127.0.0.1'\n  port: 8787\n  auth_token: '{TEST_TOKEN}'\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+
+    captured: dict[str, object] = {}
+
+    def fake_uvicorn_run(app, **kwargs):
+        captured["stdout"] = sys.stdout
+        captured["stderr"] = sys.stderr
+        captured["kwargs"] = kwargs
+        # Prove Uvicorn's real logging configuration works without crashing on redirected file streams
+        u_cfg = uvicorn.Config(
+            app,
+            host=kwargs["host"],
+            port=kwargs["port"],
+            use_colors=kwargs["use_colors"],
+            log_config=kwargs["log_config"],
+        )
+        u_cfg.configure_logging()
+        logging.getLogger("uvicorn.error").info("headless-boot-ok")
+
+    monkeypatch.setattr(cli.uvicorn, "run", fake_uvicorn_run)
+
+    try:
+        rc = cli.cmd_run(argparse.Namespace(config=str(cfg_path), host=None, port=None))
+        assert rc == 0
+
+        expected_log = fake_home / ".vergil" / "server.log"
+        assert expected_log.is_file()
+        assert captured["stdout"] is not None
+        assert captured["stderr"] is not None
+        assert captured["stdout"] is captured["stderr"]
+        assert Path(captured["stdout"].name) == expected_log  # type: ignore[union-attr]
+        assert captured["kwargs"]["use_colors"] is False  # type: ignore[index]
+
+        captured["stdout"].flush()  # type: ignore[union-attr]
+        log_contents = expected_log.read_text(encoding="utf-8")
+        assert "headless-boot-ok" in log_contents
+    finally:
+        stream = captured.get("stdout")
+        if stream is not None and hasattr(stream, "close"):
+            stream.close()
 
 
 def test_local_qr_html_generation_and_browser_flag(tmp_path: Path):
@@ -530,12 +679,15 @@ def test_local_qr_html_generation_and_browser_flag(tmp_path: Path):
     assert opened[0].endswith(".html")
 
 
-def test_guided_setup_wizard_funnel_retry_and_auto_start(tmp_path: Path):
+def test_guided_setup_wizard_funnel_retry_and_auto_start(tmp_path: Path, monkeypatch):
     cfg_path = tmp_path / "config.yaml"
     projects_dir = tmp_path / "Projects"
     projects_dir.mkdir()
+    fake_appdata = tmp_path / "AppData" / "Roaming"
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
 
     funnel_calls = {"count": 0}
+    health_calls = {"count": 0}
     opened_urls: list[str] = []
     popens: list[list[str]] = []
 
@@ -555,9 +707,11 @@ def test_guided_setup_wizard_funnel_retry_and_auto_start(tmp_path: Path):
                     stderr="Enable Funnel at https://login.tailscale.com/f/funnel?node=xyz999",
                 )
             return SimpleNamespace(returncode=0, stdout="Available on the internet", stderr="")
-        if cmd[0] == "schtasks":
-            return SimpleNamespace(returncode=0, stdout="SUCCESS", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    def fake_health(_port: int, _token: str | None) -> bool:
+        health_calls["count"] += 1
+        return health_calls["count"] >= 2
 
     answers = iter(
         [
@@ -577,12 +731,23 @@ def test_guided_setup_wizard_funnel_retry_and_auto_start(tmp_path: Path):
         sleep_fn=lambda _: None,
         platform="win32",
         tailscale_locator=lambda: r"C:\Program Files\Tailscale\tailscale.exe",
+        health_checker=fake_health,
     )
     assert rc == 0
     assert funnel_calls["count"] == 2
     assert opened_urls[0] == "https://login.tailscale.com/f/funnel?node=xyz999"
     assert opened_urls[1].startswith("file://") and opened_urls[1].endswith(".html")
-    assert len(popens) == 1
+    expected_vbs = (
+        fake_appdata
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+        / "VergilServer.vbs"
+    )
+    assert expected_vbs.is_file()
+    assert popens == [["wscript.exe", "//nologo", str(expected_vbs)]]
 
     loaded = load_config(cfg_path)
     assert loaded.server.public_url == "https://demo-workstation.tailnet.ts.net"

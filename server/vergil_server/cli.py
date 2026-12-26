@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import html
 import io
 import json
@@ -24,6 +25,7 @@ import httpx
 import qrcode
 import qrcode.image.svg
 import uvicorn
+import uvicorn.config
 
 from vergil_server.app import create_app
 from vergil_server.auth import PLACEHOLDER_TOKEN
@@ -43,6 +45,7 @@ from vergil_server.config import (
 )
 
 TASK_NAME = "VergilServer"
+STARTUP_VBS_NAME = "VergilServer.vbs"
 TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download/windows"
 TAILSCALE_WINGET_ID = "Tailscale.Tailscale"
 DEFAULT_PORT = 8787
@@ -389,21 +392,100 @@ def _should_pause_frozen(interactive: bool) -> bool:
     return interactive and is_frozen() and sys.platform == "win32"
 
 
-def get_vbs_launcher_path() -> Path:
-    """Return the path to the hidden-window VBScript launcher in ~/.vergil/."""
+def get_server_log_path() -> Path:
+    """Return the path to the fallback server log (~/.vergil/server.log)."""
+    return Path.home() / ".vergil" / "server.log"
+
+
+def ensure_stdio_streams(log_path: Path | None = None) -> Path | None:
+    """Ensure sys.stdout and sys.stderr are non-None streams (e.g. under pythonw/VBS).
+
+    If either stream is None, opens ~/.vergil/server.log (creating ~/.vergil/ if
+    needed, UTF-8, append mode) and assigns it to any None stream.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return None
+
+    target = log_path or get_server_log_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    log_stream = target.open("a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = log_stream
+    if sys.stderr is None:
+        sys.stderr = log_stream
+    return target
+
+
+def _stream_is_tty(stream: Any) -> bool:
+    try:
+        return bool(stream and hasattr(stream, "isatty") and stream.isatty())
+    except (OSError, ValueError):
+        return False
+
+
+def _build_uvicorn_log_config(use_colors: bool) -> dict[str, Any]:
+    """Build a fresh Uvicorn logging config with explicit use_colors to avoid TTY crashes."""
+    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    formatters = log_config.get("formatters")
+    if isinstance(formatters, dict):
+        for fmt_cfg in formatters.values():
+            if isinstance(fmt_cfg, dict):
+                fmt_cfg["use_colors"] = use_colors
+    return log_config
+
+
+def get_startup_vbs_path() -> Path:
+    """Return the per-user Windows Startup folder path for VergilServer.vbs."""
+    appdata = os.environ.get("APPDATA")
+    base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+    return (
+        base
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / "Startup"
+        / STARTUP_VBS_NAME
+    )
+
+
+def get_legacy_vbs_launcher_path() -> Path:
+    """Return the legacy hidden-window VBScript launcher path (~/.vergil/start-vergil.vbs)."""
     return Path.home() / ".vergil" / "start-vergil.vbs"
 
 
-def render_vbs_launcher(exe_path: str | Path, config_path: Path | None = None) -> str:
-    """Render VBScript that launches frozen vergil.exe hidden (window style 0)."""
+def get_vbs_launcher_path() -> Path:
+    """Return the Windows Startup folder VBScript launcher path."""
+    return get_startup_vbs_path()
+
+
+def _resolve_python_exe() -> str:
+    """Resolve python.exe (preferring console python.exe over pythonw.exe for VBS window-style 0)."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe":
+        candidate = exe.with_name("python.exe")
+        if candidate.is_file():
+            return str(candidate)
+    return str(exe)
+
+
+def render_vbs_launcher(
+    exe_path: str | Path,
+    config_path: Path | None = None,
+    *,
+    frozen: bool | None = None,
+) -> str:
+    """Render VBScript that launches Vergil server silently (window style 0)."""
+    frozen_mode = is_frozen() if frozen is None else frozen
     exe_str = str(Path(exe_path).resolve(strict=False)).replace('"', '""')
+    sub_args = " run" if frozen_mode else " -m vergil_server.cli run"
     if config_path is not None:
         cfg_str = str(config_path.resolve(strict=False)).replace('"', '""')
         cmd_expr = (
-            f'Chr(34) & "{exe_str}" & Chr(34) & " run --config " & Chr(34) & "{cfg_str}" & Chr(34)'
+            f'Chr(34) & "{exe_str}" & Chr(34) & "{sub_args} --config " & Chr(34) & "{cfg_str}" & Chr(34)'
         )
     else:
-        cmd_expr = f'Chr(34) & "{exe_str}" & Chr(34) & " run"'
+        cmd_expr = f'Chr(34) & "{exe_str}" & Chr(34) & "{sub_args}"'
     return (
         'Set WshShell = CreateObject("WScript.Shell")\r\n'
         f"cmd = {cmd_expr}\r\n"
@@ -415,58 +497,41 @@ def write_vbs_launcher(
     exe_path: str | Path,
     config_path: Path | None = None,
     vbs_path: Path | None = None,
+    *,
+    frozen: bool | None = None,
 ) -> Path:
-    """Write ~/.vergil/start-vergil.vbs for windowless startup on Windows."""
-    target = vbs_path or get_vbs_launcher_path()
+    """Write VergilServer.vbs for zero-admin, windowless startup on Windows."""
+    target = vbs_path or get_startup_vbs_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    content = render_vbs_launcher(exe_path, config_path)
+    content = render_vbs_launcher(exe_path, config_path, frozen=frozen)
     encoding = "ascii" if content.isascii() else "utf-16"
     target.write_text(content, encoding=encoding)
     return target
 
 
-def _resolve_pythonw() -> str:
-    candidate = Path(sys.executable).with_name("pythonw.exe")
-    if candidate.is_file():
-        return str(candidate)
-    found = shutil.which("pythonw")
-    return found or "pythonw"
-
-
-def build_install_task_command(
-    config_path: Path | None = None,
-    *,
-    frozen: bool | None = None,
-    vbs_path: Path | None = None,
-) -> list[str]:
-    """Build the Windows `schtasks /Create` command for dev or frozen .exe mode."""
-    frozen_mode = is_frozen() if frozen is None else frozen
-    if frozen_mode:
-        launcher = (vbs_path or get_vbs_launcher_path()).resolve(strict=False)
-        run_cmd = f'wscript.exe //nologo "{launcher}"'
-    else:
-        pythonw = _resolve_pythonw()
-        run_cmd = f'"{pythonw}" -m vergil_server.cli run'
-        if config_path is not None:
-            run_cmd += f' --config "{config_path.resolve(strict=False)}"'
-
-    return [
-        "schtasks",
-        "/Create",
-        "/TN",
-        TASK_NAME,
-        "/TR",
-        run_cmd,
-        "/SC",
-        "ONLOGON",
-        "/DELAY",
-        "0000:30",
-        "/F",
-    ]
-
-
 def build_uninstall_task_command() -> list[str]:
+    """Build legacy Windows `schtasks /Delete` cleanup command."""
     return ["schtasks", "/Delete", "/TN", TASK_NAME, "/F"]
+
+
+def is_server_healthy(
+    port: int,
+    token: str | None = None,
+    *,
+    host: str = "127.0.0.1",
+    timeout: float = 1.0,
+) -> bool:
+    """Return True if a Vergil server responds on http://<host>:<port>/api/v1/health."""
+    url = f"http://{host}:{port}/api/v1/health"
+    headers: dict[str, str] = {}
+    if token and token != PLACEHOLDER_TOKEN:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(url, headers=headers)
+        return resp.status_code in (200, 401)
+    except httpx.HTTPError:
+        return False
 
 
 def start_server_background(
@@ -484,14 +549,16 @@ def start_server_background(
 
     try:
         if plat == "win32":
-            if frozen_mode:
-                launcher = vbs_path or get_vbs_launcher_path()
-                if not launcher.is_file():
-                    launcher = write_vbs_launcher(sys.executable, resolved_cfg, vbs_path=launcher)
-                popen_fn(["wscript.exe", "//nologo", str(launcher)])
-                return True
-            pythonw = _resolve_pythonw()
-            popen_fn([pythonw, "-m", "vergil_server.cli", "run", "--config", str(resolved_cfg)])
+            launcher = vbs_path or get_startup_vbs_path()
+            if not launcher.is_file():
+                exe_path = sys.executable if frozen_mode else _resolve_python_exe()
+                launcher = write_vbs_launcher(
+                    exe_path,
+                    resolved_cfg,
+                    vbs_path=launcher,
+                    frozen=frozen_mode,
+                )
+            popen_fn(["wscript.exe", "//nologo", str(launcher)])
             return True
 
         popen_fn(
@@ -843,6 +910,8 @@ def cmd_setup(
     platform: str | None = None,
     tailscale_locator: Callable[[], str | None] | None = None,
     launch_foreground_fn: Callable[[argparse.Namespace], int] | None = None,
+    health_checker: Callable[[int, str | None], bool] | None = None,
+    vbs_path: Path | None = None,
 ) -> int:
     """Guided zero-CLI setup wizard with automated Tailscale & Funnel configuration."""
     plat = platform or sys.platform
@@ -968,16 +1037,12 @@ def cmd_setup(
                 argparse.Namespace(service_action="install", config=str(saved_path)),
                 platform=plat,
                 runner=runner,
+                popen_fn=popen_fn,
+                sleep_fn=sleep_fn,
+                health_checker=health_checker,
+                vbs_path=vbs_path,
             )
-            if svc_rc == 0:
-                started = start_server_background(
-                    saved_path,
-                    platform=plat,
-                    popen_fn=popen_fn,
-                )
-                if started:
-                    print("Vergil sunucusu arka planda başlatıldı.")
-            else:
+            if svc_rc != 0:
                 print(
                     "Otomatik başlangıç servisi kurulamadı; sunucu bu pencerede çalıştırılacak."
                 )
@@ -1056,22 +1121,12 @@ def cmd_interactive_menu(
         elif choice == "2":
             return cmd_run(argparse.Namespace(config=str(cfg_path), host=None, port=None))
         elif choice == "3":
-            rc = cmd_service(
+            cmd_service(
                 argparse.Namespace(service_action="install", config=str(cfg_path)),
                 platform=plat,
                 runner=runner,
+                popen_fn=popen_fn,
             )
-            if rc == 0 and plat == "win32":
-                start_now = _prompt_bool(
-                    "Sunucu şimdi arka planda başlatılsın mı?",
-                    default=True,
-                    input_fn=input_fn,
-                    turkish=True,
-                )
-                if start_now and start_server_background(
-                    cfg_path, platform=plat, popen_fn=popen_fn
-                ):
-                    print("Vergil sunucusu arka planda başlatıldı.")
         elif choice == "4":
             cmd_setup(
                 argparse.Namespace(config=str(cfg_path), force=True, port=DEFAULT_PORT),
@@ -1088,6 +1143,8 @@ def cmd_interactive_menu(
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    ensure_stdio_streams()
+
     try:
         cfg = load_config(args.config)
     except ConfigError as exc:
@@ -1097,7 +1154,15 @@ def cmd_run(args: argparse.Namespace) -> int:
     host = args.host or cfg.server.host or "127.0.0.1"
     port = args.port or cfg.server.port or DEFAULT_PORT
     app = create_app(cfg)
-    uvicorn.run(app, host=host, port=port)
+    use_colors = _stream_is_tty(sys.stdout)
+    log_config = _build_uvicorn_log_config(use_colors)
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        use_colors=use_colors,
+        log_config=log_config,
+    )
     return 0
 
 
@@ -1165,48 +1230,119 @@ def cmd_service(
     *,
     frozen: bool | None = None,
     vbs_path: Path | None = None,
+    legacy_vbs_path: Path | None = None,
+    popen_fn: Callable[..., Any] = subprocess.Popen,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    health_checker: Callable[[int, str | None], bool] | None = None,
 ) -> int:
     plat = platform or sys.platform
     if plat != "win32":
         print(
-            "`vergil service` uses Windows Task Scheduler and is only supported on Windows.",
+            "`vergil service` uses the Windows Startup folder and is only supported on Windows.",
             file=sys.stderr,
         )
         return 1
 
     frozen_mode = is_frozen() if frozen is None else frozen
-    launcher_path = vbs_path or get_vbs_launcher_path()
+    launcher_path = vbs_path or get_startup_vbs_path()
 
     if args.service_action == "install":
         cfg_path = find_config_path(args.config)
-        effective_cfg = cfg_path if cfg_path.is_file() else None
-        if frozen_mode:
-            write_vbs_launcher(sys.executable, effective_cfg, vbs_path=launcher_path)
-        cmd = build_install_task_command(
-            effective_cfg,
+        resolved_cfg = cfg_path.resolve(strict=False)
+        exe_path = sys.executable if frozen_mode else _resolve_python_exe()
+        try:
+            written = write_vbs_launcher(
+                exe_path,
+                resolved_cfg,
+                vbs_path=launcher_path,
+                frozen=frozen_mode,
+            )
+        except OSError as exc:
+            print(f"Failed to write Windows Startup launcher '{launcher_path}': {exc}", file=sys.stderr)
+            return 1
+        print(f"Installed Windows Startup launcher: {written}")
+
+        if bool(getattr(args, "no_start", False)):
+            return 0
+
+        port = DEFAULT_PORT
+        token: str | None = None
+        if resolved_cfg.is_file():
+            try:
+                loaded_cfg = load_config(resolved_cfg)
+                port = loaded_cfg.server.port or DEFAULT_PORT
+                token = loaded_cfg.server.auth_token
+            except ConfigError:
+                pass
+
+        checker = health_checker or (lambda p, t: is_server_healthy(p, t))
+        health_url = f"http://127.0.0.1:{port}/api/v1/health"
+        if checker(port, token):
+            print(f"Vergil server is already live at {health_url}")
+            return 0
+
+        started = start_server_background(
+            resolved_cfg,
             frozen=frozen_mode,
-            vbs_path=launcher_path,
+            vbs_path=written,
+            platform=plat,
+            popen_fn=popen_fn,
         )
-        proc = runner(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()
-            print(f"Failed to install scheduled task '{TASK_NAME}': {err}", file=sys.stderr)
-            return proc.returncode or 1
-        print(
-            f"Installed Windows Task Scheduler task '{TASK_NAME}' "
-            f"(ONLOGON, 30s delay)."
-        )
+        if not started:
+            print(
+                f"Startup launcher installed, but background server could not be started. "
+                f"Check {get_server_log_path()}",
+                file=sys.stderr,
+            )
+            return 0
+
+        live = False
+        for _ in range(10):
+            sleep_fn(0.4)
+            if checker(port, token):
+                live = True
+                break
+
+        if live:
+            print(f"Vergil server started and is live at {health_url}")
+        else:
+            print(
+                f"Vergil server was launched in the background, but did not respond at "
+                f"{health_url} within 4s. Check {get_server_log_path()} if needed."
+            )
         return 0
 
     if args.service_action == "uninstall":
-        cmd = build_uninstall_task_command()
-        proc = runner(cmd, capture_output=True, text=True, check=False)
-        launcher_path.unlink(missing_ok=True)
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()
-            print(f"Failed to remove scheduled task '{TASK_NAME}': {err}", file=sys.stderr)
-            return proc.returncode or 1
-        print(f"Removed Windows Task Scheduler task '{TASK_NAME}'.")
+        removed_startup = launcher_path.exists()
+        try:
+            launcher_path.unlink(missing_ok=True)
+        except OSError as exc:
+            print(f"Failed to remove Windows Startup launcher '{launcher_path}': {exc}", file=sys.stderr)
+            return 1
+
+        # Best-effort cleanup of legacy ~/.vergil/start-vergil.vbs
+        legacy_launcher = legacy_vbs_path or get_legacy_vbs_launcher_path()
+        if legacy_launcher != launcher_path:
+            try:
+                legacy_launcher.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        # Best-effort cleanup of legacy Scheduled Task without failing if absent or access denied
+        try:
+            runner(
+                build_uninstall_task_command(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+        if removed_startup:
+            print(f"Removed Windows Startup launcher: {launcher_path}")
+        else:
+            print(f"Windows Startup launcher not present ({launcher_path}); cleaned up any legacy entries.")
         return 0
 
     print(f"Unknown service action: {args.service_action}", file=sys.stderr)
@@ -1264,9 +1400,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = subparsers.add_parser("status", help="Check local Vergil server health endpoint")
     p_status.add_argument("--config", default=None, help="Path to config.yaml")
 
-    p_svc = subparsers.add_parser("service", help="Manage Windows Task Scheduler startup service")
+    p_svc = subparsers.add_parser("service", help="Manage Windows Startup auto-start launcher")
     p_svc.add_argument("service_action", choices=["install", "uninstall"])
     p_svc.add_argument("--config", default=None, help="Path to config.yaml")
+    p_svc.add_argument(
+        "--no-start",
+        action="store_true",
+        help="Install startup launcher without immediately starting the background server",
+    )
 
     return parser
 
