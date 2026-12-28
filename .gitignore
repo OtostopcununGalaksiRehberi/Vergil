@@ -14,6 +14,7 @@ android/local.properties
 android/build/
 android/app/build/
 android/**/build/
+android/app/src/main/jniLibs/
 *.apk
 *.aab
 *.iml
