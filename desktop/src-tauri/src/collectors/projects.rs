@@ -3,9 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -18,6 +19,9 @@ use serde_yaml::Value as YamlValue;
 use thiserror::Error;
 use walkdir::WalkDir;
 
+use crate::command_approvals::{
+    parse_vergil_yaml_runner, ApprovalStatus, CommandApprovalStore,
+};
 use crate::config::{expand_path, VergilConfig};
 
 use super::adapters::{
@@ -36,7 +40,10 @@ pub const START_COOLDOWN_SECONDS: f64 = 5.0;
 pub const LIVE_EVENT_LIMIT: usize = 15;
 pub const STOP_MD_PREVIEW_CHARS: usize = 300;
 pub const RUNNER_LOG_REL_PATH: &str = ".verify/ralph/vergil-runner.log";
+pub const MANAGED_RUNNER_REL_PATH: &str = ".vergil/managed-runner.json";
+pub const MANAGED_RUNNER_LOG_REL_PATH: &str = ".vergil/vergil-runner.log";
 const MAX_RUN_TAIL_BYTES: u64 = 1024 * 1024;
+static MANAGED_RUNNER_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 const BMAD_COMMON_PATHS: &[&str] = &[
     "sprint-status.yaml",
@@ -1541,6 +1548,13 @@ struct RalphCollection {
     watch_state_explicit_blocked: bool,
 }
 
+struct ManagedRunnerInspection {
+    pid: Option<u32>,
+    pid_alive: bool,
+    pid_started_at: Option<String>,
+    started_dt: Option<DateTime<Local>>,
+}
+
 struct ProjectRuntime {
     state: &'static str,
     runner: Option<RunnerInfo>,
@@ -1548,6 +1562,104 @@ struct ProjectRuntime {
     last_activity_dt: Option<DateTime<Local>>,
     detected_agent: Option<String>,
     passive: Option<PassiveDetection>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ManagedRunnerState {
+    pid: u32,
+    started_at_unix_secs: f64,
+    started_at: String,
+    source: String,
+}
+
+enum StartRunnerResolution {
+    Ready { command: Vec<String>, cwd: PathBuf },
+    Unapproved(ApprovalStatus),
+    NotConfigured,
+    InvalidConfig(&'static str, String),
+}
+
+fn read_managed_runner_json(project_dir: &Path) -> Option<JsonMap<String, JsonValue>> {
+    let path = project_dir.join(".vergil").join("managed-runner.json");
+    if !path.is_file() || !is_within_root(&path, project_dir) {
+        return None;
+    }
+    let map = read_json_safe(&path);
+    if map.is_empty() {
+        None
+    } else {
+        Some(map)
+    }
+}
+
+fn write_managed_runner_atomic(
+    project_dir: &Path,
+    watch_root: &Path,
+    record: &ManagedRunnerState,
+) -> Result<(), ProjectError> {
+    let vergil_dir = project_dir.join(".vergil");
+    let target_path = vergil_dir.join("managed-runner.json");
+    if !is_within_root(&vergil_dir, project_dir)
+        || !is_within_root(&target_path, project_dir)
+        || !is_within_root(&target_path, watch_root)
+    {
+        return Err(ProjectError::InvalidSlug(
+            "Managed runner metadata path escapes project boundary".to_string(),
+        ));
+    }
+
+    fs::create_dir_all(&vergil_dir).map_err(|exc| {
+        ProjectError::action(
+            500,
+            "managed_runner_write_failed",
+            format!("Could not create .vergil directory: {exc}"),
+        )
+    })?;
+
+    let mut bytes = serde_json::to_vec_pretty(record).map_err(|exc| {
+        ProjectError::action(
+            500,
+            "managed_runner_write_failed",
+            format!("Could not serialize managed-runner.json: {exc}"),
+        )
+    })?;
+    bytes.push(b'\n');
+
+    let seq = MANAGED_RUNNER_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = vergil_dir.join(format!(
+        "managed-runner.json.{}.{seq}.tmp",
+        std::process::id()
+    ));
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(exc) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(ProjectError::action(
+            500,
+            "managed_runner_write_failed",
+            format!("Could not write managed-runner.json temp file: {exc}"),
+        ));
+    }
+
+    if let Err(exc) = fs::rename(&tmp_path, &target_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(ProjectError::action(
+            500,
+            "managed_runner_write_failed",
+            format!("Could not replace managed-runner.json atomically: {exc}"),
+        ));
+    }
+
+    Ok(())
 }
 
 pub struct ProjectCollector {
@@ -1559,6 +1671,7 @@ pub struct ProjectCollector {
     git_runner: GitRunner,
     kill_fn: KillFn,
     spawn_fn: SpawnFn,
+    approval_store_path: Option<PathBuf>,
     adapter_registry: Arc<AdapterRegistry>,
     adapter_external_dirs: AdapterExternalDirs,
     scan_cache: Mutex<ScanCache>,
@@ -1591,6 +1704,10 @@ impl ProjectCollector {
         kill_fn: KillFn,
         spawn_fn: SpawnFn,
     ) -> Self {
+        let approval_store_path = config
+            .config_path
+            .as_deref()
+            .and_then(|p| CommandApprovalStore::path_for_config(Some(p)).ok());
         Self {
             config,
             clock,
@@ -1600,6 +1717,7 @@ impl ProjectCollector {
             git_runner,
             kill_fn,
             spawn_fn,
+            approval_store_path,
             adapter_registry: Arc::new(AdapterRegistry::default()),
             adapter_external_dirs: AdapterExternalDirs::from_os(),
             scan_cache: Mutex::new(ScanCache::default()),
@@ -1607,6 +1725,108 @@ impl ProjectCollector {
             bmad_cache: Mutex::new(HashMap::new()),
             start_lock: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn with_approval_store_path(mut self, path: PathBuf) -> Self {
+        self.approval_store_path = Some(path);
+        self
+    }
+
+    fn resolve_approval_store_path(&self) -> Option<PathBuf> {
+        if let Some(ref path) = self.approval_store_path {
+            return Some(path.clone());
+        }
+        CommandApprovalStore::path_for_config(self.config.config_path.as_deref()).ok()
+    }
+
+    fn inspect_managed_runner(&self, project_dir: &Path) -> Option<ManagedRunnerInspection> {
+        let map = read_managed_runner_json(project_dir)?;
+        let recorded_pid = map.get("pid");
+        let recorded_start = first_truthy_json(
+            &map,
+            &["started_at_unix_secs", "pid_started_at", "started_at"],
+        );
+        let (pid, pid_alive, pid_started_at) =
+            check_pid_alive(recorded_pid, recorded_start, &self.process_inspector);
+        let started_dt = parse_timestamp_value(recorded_start);
+        Some(ManagedRunnerInspection {
+            pid,
+            pid_alive,
+            pid_started_at,
+            started_dt,
+        })
+    }
+
+    fn resolve_start_candidate(&self, proj: &DiscoveredProject) -> StartRunnerResolution {
+        let resolved_proj = resolve_non_strict(&proj.path);
+        let resolved_root = resolve_non_strict(&proj.root);
+
+        // 1. Trusted local config.project_runners[slug] takes precedence (100% preserved).
+        if let Some(runner_cfg) = self.config.project_runners.get(&proj.slug) {
+            let command_list = &runner_cfg.command;
+            if command_list.is_empty() || command_list.iter().any(|arg| arg.trim().is_empty()) {
+                return StartRunnerResolution::InvalidConfig(
+                    "invalid_runner_command",
+                    format!(
+                        "Runner command for '{}' must be a non-empty list of strings",
+                        proj.slug
+                    ),
+                );
+            }
+
+            let resolved_cwd = if let Some(raw_cwd) = &runner_cfg.cwd {
+                let expanded = expand_path(raw_cwd);
+                let candidate_cwd = if expanded.is_absolute() {
+                    expanded
+                } else {
+                    resolved_proj.join(expanded)
+                };
+                let cwd = resolve_non_strict(&candidate_cwd);
+                if !(is_within_root(&cwd, &resolved_proj) && is_within_root(&cwd, &resolved_root))
+                {
+                    return StartRunnerResolution::InvalidConfig(
+                        "invalid_runner_cwd",
+                        "Configured runner cwd escapes project boundary".to_string(),
+                    );
+                }
+                cwd
+            } else {
+                resolved_proj
+            };
+
+            return StartRunnerResolution::Ready {
+                command: command_list.clone(),
+                cwd: resolved_cwd,
+            };
+        }
+
+        // 2. Project `.vergil.yaml` `start_cmd` — strictly gated by local SHA-256 desktop approval.
+        if let Some(spec) = parse_vergil_yaml_runner(&proj.path) {
+            if !(is_within_root(&spec.cwd, &resolved_proj)
+                && is_within_root(&spec.cwd, &resolved_root))
+            {
+                return StartRunnerResolution::InvalidConfig(
+                    "invalid_runner_cwd",
+                    "Configured .vergil.yaml cwd escapes project boundary".to_string(),
+                );
+            }
+
+            let status = self
+                .resolve_approval_store_path()
+                .and_then(|path| CommandApprovalStore::load(path).ok())
+                .map(|store| store.evaluate(&proj.slug, &proj.path, &spec))
+                .unwrap_or(ApprovalStatus::Pending);
+
+            if status == ApprovalStatus::Approved {
+                return StartRunnerResolution::Ready {
+                    command: spec.command,
+                    cwd: spec.cwd,
+                };
+            }
+            return StartRunnerResolution::Unapproved(status);
+        }
+
+        StartRunnerResolution::NotConfigured
     }
 
     pub fn with_process_snapshot_fn(mut self, process_snapshot_fn: ProcessSnapshotFn) -> Self {
@@ -1732,8 +1952,11 @@ impl ProjectCollector {
                 } else {
                     None
                 };
+                let vergil_yaml_candidate = resolved_entry.join(".vergil.yaml");
+                let has_vergil_yaml = vergil_yaml_candidate.is_file()
+                    && is_within_root(&vergil_yaml_candidate, &resolved_entry);
 
-                if !(has_git || bmad_file.is_some() || ralph_dir.is_some()) {
+                if !(has_git || bmad_file.is_some() || ralph_dir.is_some() || has_vergil_yaml) {
                     continue;
                 }
 
@@ -2065,6 +2288,37 @@ impl ProjectCollector {
                 };
             }
 
+            // Vergil-started managed runner PID (before watch-state.json updates)
+            if let Some(managed) = self
+                .inspect_managed_runner(&proj.path)
+                .filter(|m| m.pid_alive)
+            {
+                let state = if stop_exists { "STOPPING" } else { "RUNNING" };
+                let merged_activity = [ralph.last_activity_dt, managed.started_dt]
+                    .into_iter()
+                    .flatten()
+                    .max();
+                let runner = ralph.runner.map(|mut rr| {
+                    rr.pid = managed.pid;
+                    rr.pid_alive = true;
+                    rr.pid_started_at = managed.pid_started_at.clone();
+                    if merged_activity.is_some() {
+                        rr.last_activity_at = merged_activity.map(format_iso_seconds);
+                    }
+                    rr
+                });
+                let detected_agent =
+                    find_matching_agent(snapshot, &proj.path).map(|m| m.agent.to_string());
+                return ProjectRuntime {
+                    state,
+                    runner,
+                    live_events: ralph.live_events,
+                    last_activity_dt: merged_activity,
+                    detected_agent,
+                    passive: None,
+                };
+            }
+
             // Stale / dead watch-state.json PID: check Layer 2 live CLI agent first.
             if let Some(matched) = find_matching_agent(snapshot, &proj.path) {
                 let state = if stop_exists { "STOPPING" } else { "RUNNING" };
@@ -2145,7 +2399,7 @@ impl ProjectCollector {
             (self.now_fn)(),
             &self.config.ignore_dirs,
         );
-        let runner = if passive.pid.is_some() || passive.active_story.is_some() {
+        let mut runner = if passive.pid.is_some() || passive.active_story.is_some() {
             Some(RunnerInfo {
                 pid: passive.pid,
                 pid_alive: passive.pid_alive,
@@ -2161,9 +2415,45 @@ impl ProjectCollector {
             None
         };
 
-        let state = passive.state;
-        let last_activity_dt = passive.last_activity_at;
+        let mut state = passive.state;
+        let mut last_activity_dt = passive.last_activity_at;
         let detected_agent = passive.detected_agent.clone();
+
+        // Check Vergil-managed runner PID (`.vergil/managed-runner.json`) with start-time verification.
+        if !passive.pid_alive {
+            if let Some(managed) = self.inspect_managed_runner(&proj.path) {
+                if managed.pid_alive {
+                    state = "RUNNING";
+                    last_activity_dt = [last_activity_dt, managed.started_dt]
+                        .into_iter()
+                        .flatten()
+                        .max();
+                    runner = Some(RunnerInfo {
+                        pid: managed.pid,
+                        pid_alive: true,
+                        pid_started_at: managed.pid_started_at,
+                        active_story: passive.active_story.clone(),
+                        quota_reset: None,
+                        last_activity_at: last_activity_dt.map(format_iso_seconds),
+                        stop_md_exists: false,
+                        stop_md_remote: false,
+                        stop_md_preview: None,
+                    });
+                } else if runner.is_none() && managed.pid.is_some() {
+                    runner = Some(RunnerInfo {
+                        pid: managed.pid,
+                        pid_alive: false,
+                        pid_started_at: managed.pid_started_at,
+                        active_story: passive.active_story.clone(),
+                        quota_reset: None,
+                        last_activity_at: last_activity_dt.map(format_iso_seconds),
+                        stop_md_exists: false,
+                        stop_md_remote: false,
+                        stop_md_preview: None,
+                    });
+                }
+            }
+        }
 
         ProjectRuntime {
             state,
@@ -2209,7 +2499,39 @@ impl ProjectCollector {
             }
         }
 
-        // 2. Layer 1: `.vergil/state.json`
+        // 2. Vergil-started managed runner (`.vergil/managed-runner.json`) — PID + start-time verified
+        if let Some(managed_map) = read_managed_runner_json(&proj.path) {
+            if let Some(recorded_pid) = managed_map.get("pid") {
+                let recorded_start = first_truthy_json(
+                    &managed_map,
+                    &["started_at_unix_secs", "pid_started_at", "started_at"],
+                );
+                if recorded_start.is_none() {
+                    let err = ProjectError::action(
+                        409,
+                        "missing_pid_start_time",
+                        "Refusing force stop: .vergil/managed-runner.json does not include started_at",
+                    );
+                    let recorded_alive = extract_positive_pid(Some(recorded_pid))
+                        .and_then(|pid| (self.process_inspector)(pid))
+                        .is_some_and(|p| p.running && !p.is_zombie);
+                    if recorded_alive {
+                        return Err(err);
+                    }
+                    if missing_start_err.is_none() {
+                        missing_start_err = Some(err);
+                    }
+                } else {
+                    let (pid, pid_alive, _) =
+                        check_pid_alive(Some(recorded_pid), recorded_start, &self.process_inspector);
+                    if let Some(pid) = pid.filter(|_| pid_alive) {
+                        return Ok(pid);
+                    }
+                }
+            }
+        }
+
+        // 3. Layer 1: `.vergil/state.json`
         if let Some(state_map) = read_vergil_state_json(&proj.path) {
             if let Some(recorded_pid) = state_map.get("pid") {
                 let recorded_start = first_truthy_json(
@@ -2412,8 +2734,12 @@ impl ProjectCollector {
         let allow_remote_logs = self.config.security.allow_remote_logs;
         let allow_remote_stop = self.config.security.allow_remote_stop;
 
+        let has_start_runner = matches!(
+            self.resolve_start_candidate(&proj),
+            StartRunnerResolution::Ready { .. }
+        );
         let can_start = self.config.security.allow_remote_start
-            && self.config.project_runners.contains_key(&proj.slug)
+            && has_start_runner
             && !pid_alive
             && !has_non_vergil_stop;
         let can_soft_stop = allow_remote_stop
@@ -2470,26 +2796,6 @@ impl ProjectCollector {
         }
 
         let proj = self.resolve_project(slug)?;
-        let Some(runner_cfg) = self.config.project_runners.get(&proj.slug) else {
-            return Err(ProjectError::action(
-                403,
-                "runner_not_configured",
-                format!("No whitelisted runner configured for project '{}'", proj.slug),
-            ));
-        };
-
-        let command_list = &runner_cfg.command;
-        if command_list.is_empty() || command_list.iter().any(|arg| arg.trim().is_empty()) {
-            return Err(ProjectError::action(
-                403,
-                "invalid_runner_command",
-                format!(
-                    "Runner command for '{}' must be a non-empty list of strings",
-                    proj.slug
-                ),
-            ));
-        }
-
         let resolved_proj = resolve_non_strict(&proj.path);
         let resolved_root = resolve_non_strict(&proj.root);
         if !is_within_root(&resolved_proj, &resolved_root) {
@@ -2498,24 +2804,45 @@ impl ProjectCollector {
             )));
         }
 
-        let resolved_cwd = if let Some(raw_cwd) = &runner_cfg.cwd {
-            let expanded = expand_path(raw_cwd);
-            let candidate_cwd = if expanded.is_absolute() {
-                expanded
-            } else {
-                resolved_proj.join(expanded)
-            };
-            let cwd = resolve_non_strict(&candidate_cwd);
-            if !(is_within_root(&cwd, &resolved_proj) && is_within_root(&cwd, &resolved_root)) {
+        let (command_list, resolved_cwd) = match self.resolve_start_candidate(&proj) {
+            StartRunnerResolution::Ready { command, cwd } => (command, cwd),
+            StartRunnerResolution::Unapproved(ApprovalStatus::Pending) => {
                 return Err(ProjectError::action(
                     403,
-                    "invalid_runner_cwd",
-                    "Configured runner cwd escapes project boundary",
+                    "command_not_approved",
+                    format!(
+                        "Project '{}' .vergil.yaml start_cmd requires desktop approval before starting",
+                        proj.slug
+                    ),
                 ));
             }
-            cwd
-        } else {
-            resolved_proj.clone()
+            StartRunnerResolution::Unapproved(ApprovalStatus::Changed) => {
+                return Err(ProjectError::action(
+                    403,
+                    "command_not_approved",
+                    format!(
+                        "Project '{}' .vergil.yaml start_cmd changed since approval and must be re-approved on desktop",
+                        proj.slug
+                    ),
+                ));
+            }
+            StartRunnerResolution::Unapproved(ApprovalStatus::Approved) => {
+                return Err(ProjectError::action(
+                    403,
+                    "command_not_approved",
+                    format!("Command approval validation failed for project '{}'", proj.slug),
+                ));
+            }
+            StartRunnerResolution::NotConfigured => {
+                return Err(ProjectError::action(
+                    403,
+                    "runner_not_configured",
+                    format!("No whitelisted runner configured for project '{}'", proj.slug),
+                ));
+            }
+            StartRunnerResolution::InvalidConfig(code, detail) => {
+                return Err(ProjectError::action(403, code, detail));
+            }
         };
 
         if !resolved_cwd.is_dir() {
@@ -2537,8 +2864,18 @@ impl ProjectCollector {
         }
 
         let stop_md = ralph_dir.join("STOP.md");
-        let log_path = ralph_dir.join("vergil-runner.log");
-        if !is_within_root(&stop_md, &resolved_root) || !is_within_root(&log_path, &resolved_root) {
+        let (log_path, log_rel_path) = if proj.ralph_dir.as_ref().is_some_and(|p| p.is_dir()) {
+            (ralph_dir.join("vergil-runner.log"), RUNNER_LOG_REL_PATH)
+        } else {
+            (
+                resolved_proj.join(".vergil").join("vergil-runner.log"),
+                MANAGED_RUNNER_LOG_REL_PATH,
+            )
+        };
+        if !is_within_root(&stop_md, &resolved_root)
+            || !is_within_root(&log_path, &resolved_proj)
+            || !is_within_root(&log_path, &resolved_root)
+        {
             return Err(ProjectError::InvalidSlug(
                 "Runner control/log path escapes watch_root".to_string(),
             ));
@@ -2582,7 +2919,7 @@ impl ProjectCollector {
             })?;
         }
 
-        let pid = (self.spawn_fn)(command_list, &resolved_cwd, &log_path).map_err(|exc| {
+        let pid = (self.spawn_fn)(&command_list, &resolved_cwd, &log_path).map_err(|exc| {
             ProjectError::action(
                 500,
                 "runner_launch_failed",
@@ -2590,12 +2927,34 @@ impl ProjectCollector {
             )
         })?;
 
+        let (started_at_unix_secs, started_at) = match (self.process_inspector)(pid) {
+            Some(probe) if probe.running && !probe.is_zombie && probe.create_time_secs > 0.0 => {
+                let iso = epoch_secs_to_local_dt(probe.create_time_secs)
+                    .map(format_iso_seconds)
+                    .unwrap_or_else(|| format_iso_seconds((self.now_fn)()));
+                (probe.create_time_secs, iso)
+            }
+            _ => {
+                let now_dt = (self.now_fn)();
+                let unix_secs = now_dt.timestamp() as f64
+                    + (now_dt.timestamp_subsec_nanos() as f64 / 1_000_000_000.0);
+                (unix_secs, format_iso_seconds(now_dt))
+            }
+        };
+        let managed_record = ManagedRunnerState {
+            pid,
+            started_at_unix_secs,
+            started_at,
+            source: "vergil_start".to_string(),
+        };
+        write_managed_runner_atomic(&resolved_proj, &resolved_root, &managed_record)?;
+
         last_starts.insert(proj.slug.clone(), now_mono);
         Ok(StartResponse {
             ok: true,
             slug: proj.slug,
             pid,
-            log_path: RUNNER_LOG_REL_PATH.to_string(),
+            log_path: log_rel_path.to_string(),
         })
     }
 
@@ -4227,5 +4586,293 @@ stories:
         let reserialized = serde_json::to_string(&parsed).unwrap();
         assert!(!reserialized.contains("agent_adapter"));
         assert!(!reserialized.contains("agent_metrics"));
+    }
+
+    #[test]
+    fn vergil_yaml_unapproved_rejected_approved_starts_writes_managed_runner_and_hard_stops() {
+        let tmp = TempDir::new().unwrap();
+        let watch = tmp.path().join("watch");
+        let cfg_dir = tmp.path().join("vergil-cfg");
+        let approval_path = cfg_dir.join(crate::command_approvals::APPROVED_COMMANDS_FILENAME);
+
+        let proj_dir = watch.join("yaml-app");
+        let scripts_dir = proj_dir.join("scripts");
+        fs::create_dir_all(proj_dir.join(".git")).unwrap();
+        fs::create_dir_all(&scripts_dir).unwrap();
+
+        // Include a dangerous stop_cmd that MUST be completely ignored.
+        fs::write(
+            proj_dir.join(".vergil.yaml"),
+            r#"
+start_cmd:
+  - python
+  - -u
+  - worker.py
+cwd: scripts
+stop_cmd:
+  - rm
+  - -rf
+  - /
+"#,
+        )
+        .unwrap();
+
+        let proc_start_dt = fixed_now("2026-12-28T20:00:00+03:00");
+        let proc_start_ts = proc_start_dt.timestamp() as f64;
+        let alive = Arc::new(Mutex::new(false));
+        let alive_inspector_ref = Arc::clone(&alive);
+        let alive_spawn_ref = Arc::clone(&alive);
+        let alive_kill_ref = Arc::clone(&alive);
+
+        let spawned = Arc::new(Mutex::new(Vec::<(Vec<String>, PathBuf, PathBuf)>::new()));
+        let spawned_ref = Arc::clone(&spawned);
+        let killed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let killed_ref = Arc::clone(&killed);
+
+        let inspector: ProcessInspector = Arc::new(move |pid| {
+            if pid == 88420 && *alive_inspector_ref.lock().unwrap() {
+                Some(ProcessProbe {
+                    running: true,
+                    is_zombie: false,
+                    create_time_secs: proc_start_ts,
+                })
+            } else {
+                None
+            }
+        });
+
+        let spawn_fn: SpawnFn = Arc::new(move |cmd, cwd, log_path| {
+            spawned_ref
+                .lock()
+                .unwrap()
+                .push((cmd.to_vec(), cwd.to_path_buf(), log_path.to_path_buf()));
+            *alive_spawn_ref.lock().unwrap() = true;
+            Ok(88420)
+        });
+
+        let kill_fn: KillFn = Arc::new(move |pid| {
+            killed_ref.lock().unwrap().push(pid);
+            *alive_kill_ref.lock().unwrap() = false;
+            Ok(())
+        });
+
+        let mut cfg = base_config(vec![watch]);
+        cfg.config_path = Some(cfg_dir.join("config.yaml"));
+        cfg.security.allow_remote_start = true;
+        cfg.security.allow_remote_stop = true;
+
+        let clock = Arc::new(Mutex::new(100.0));
+        let collector = make_collector(
+            cfg,
+            Arc::clone(&clock),
+            proc_start_dt,
+            inspector,
+            noop_git(),
+            kill_fn,
+            spawn_fn,
+        )
+        .with_approval_store_path(approval_path.clone());
+
+        // 1. Unapproved `.vergil.yaml` -> can_start == false, execute_start -> 403 command_not_approved
+        let detail_pending = collector.get_detail("yaml-app").unwrap();
+        assert!(!detail_pending.can_start);
+        let err_pending = collector.execute_start("yaml-app").unwrap_err();
+        assert_eq!(err_pending.status_code(), 403);
+        assert_eq!(err_pending.error_code(), "command_not_approved");
+        assert!(spawned.lock().unwrap().is_empty());
+
+        // 2. Approve SHA-256 locally in config dir
+        let spec = parse_vergil_yaml_runner(&proj_dir).expect("parse yaml runner");
+        let mut store = CommandApprovalStore::load(&approval_path).expect("load store");
+        store
+            .approve("yaml-app", &proj_dir, &spec, &spec.sha256)
+            .expect("approve command");
+        assert!(!proj_dir.join(crate::command_approvals::APPROVED_COMMANDS_FILENAME).exists());
+
+        // 3. After approval -> can_start == true, execute_start launches with approved argv + cwd
+        let detail_approved = collector.get_detail("yaml-app").unwrap();
+        assert!(detail_approved.can_start);
+
+        let started = collector.execute_start("yaml-app").unwrap();
+        assert!(started.ok);
+        assert_eq!(started.pid, 88420);
+        assert_eq!(started.log_path, MANAGED_RUNNER_LOG_REL_PATH);
+
+        let recorded_spawns = spawned.lock().unwrap().clone();
+        assert_eq!(recorded_spawns.len(), 1);
+        assert_eq!(recorded_spawns[0].0, vec!["python", "-u", "worker.py"]);
+        assert_eq!(recorded_spawns[0].1, resolve_non_strict(&scripts_dir));
+
+        // Verify `.vergil/managed-runner.json` was written atomically with expected schema
+        let managed_path = proj_dir.join(".vergil").join("managed-runner.json");
+        assert!(managed_path.is_file());
+        let managed_raw = fs::read_to_string(&managed_path).unwrap();
+        let managed_json: JsonValue = serde_json::from_str(&managed_raw).unwrap();
+        assert_eq!(managed_json["pid"].as_u64(), Some(88420));
+        assert_eq!(managed_json["source"].as_str(), Some("vergil_start"));
+        assert!(managed_json["started_at_unix_secs"].as_f64().is_some());
+        assert!(managed_json["started_at"].as_str().is_some_and(|s| !s.is_empty()));
+
+        // Runtime reflects live managed runner PID -> RUNNING + can_hard_stop == true, can_start == false
+        let detail_running = collector.get_detail("yaml-app").unwrap();
+        assert_eq!(detail_running.state, "RUNNING");
+        assert!(detail_running.can_hard_stop);
+        assert!(!detail_running.can_start);
+        assert_eq!(detail_running.runner.as_ref().and_then(|r| r.pid), Some(88420));
+        assert!(detail_running.runner.as_ref().is_some_and(|r| r.pid_alive));
+
+        // 4. Hard stop terminates verified PID directly (never runs stop_cmd) and transitions to IDLE
+        let stop_res = collector
+            .execute_stop("yaml-app", "force", Some("yaml-app"))
+            .unwrap();
+        assert!(stop_res.ok);
+        assert_eq!(stop_res.mode, "force");
+        assert_eq!(stop_res.new_state, "IDLE");
+        assert_eq!(*killed.lock().unwrap(), vec![88420]);
+        assert_eq!(spawned.lock().unwrap().len(), 1);
+
+        let detail_stopped = collector.get_detail("yaml-app").unwrap();
+        assert_eq!(detail_stopped.state, "IDLE");
+        assert!(!detail_stopped.can_hard_stop);
+        assert!(!detail_stopped.runner.as_ref().is_some_and(|r| r.pid_alive));
+    }
+
+    #[test]
+    fn vergil_yaml_single_char_mutation_invalidates_approval_and_blocks_start() {
+        let tmp = TempDir::new().unwrap();
+        let watch = tmp.path().join("watch");
+        let cfg_dir = tmp.path().join("vergil-cfg");
+        let approval_path = cfg_dir.join(crate::command_approvals::APPROVED_COMMANDS_FILENAME);
+
+        let proj_dir = watch.join("tamper-app");
+        fs::create_dir_all(proj_dir.join(".git")).unwrap();
+        fs::write(
+            proj_dir.join(".vergil.yaml"),
+            "start_cmd: [\"python\", \"run.py\", \"--safe\"]\n",
+        )
+        .unwrap();
+
+        let spec = parse_vergil_yaml_runner(&proj_dir).expect("parse initial");
+        let mut store = CommandApprovalStore::load(&approval_path).expect("load store");
+        store
+            .approve("tamper-app", &proj_dir, &spec, &spec.sha256)
+            .expect("approve initial");
+
+        let mut cfg = base_config(vec![watch]);
+        cfg.config_path = Some(cfg_dir.join("config.yaml"));
+        cfg.security.allow_remote_start = true;
+        let collector = make_collector(
+            cfg,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-28T20:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(99001),
+        )
+        .with_approval_store_path(approval_path.clone());
+
+        assert!(collector.get_detail("tamper-app").unwrap().can_start);
+
+        // Mutate a single character in start_cmd
+        fs::write(
+            proj_dir.join(".vergil.yaml"),
+            "start_cmd: [\"python\", \"run.py\", \"--safE\"]\n",
+        )
+        .unwrap();
+
+        let mutated_spec = parse_vergil_yaml_runner(&proj_dir).expect("parse mutated");
+        let reloaded_store = CommandApprovalStore::load(&approval_path).expect("reload store");
+        assert_eq!(
+            reloaded_store.evaluate("tamper-app", &proj_dir, &mutated_spec),
+            ApprovalStatus::Changed
+        );
+        assert!(!collector.get_detail("tamper-app").unwrap().can_start);
+
+        let err = collector.execute_start("tamper-app").unwrap_err();
+        assert_eq!(err.status_code(), 403);
+        assert_eq!(err.error_code(), "command_not_approved");
+    }
+
+    #[test]
+    fn managed_runner_pid_reuse_drift_blocks_hard_stop_and_invalid_yaml_rejected() {
+        let tmp = TempDir::new().unwrap();
+        let watch = tmp.path().join("watch");
+        let cfg_dir = tmp.path().join("vergil-cfg");
+        let approval_path = cfg_dir.join(crate::command_approvals::APPROVED_COMMANDS_FILENAME);
+
+        let proj_dir = watch.join("drift-app");
+        fs::create_dir_all(proj_dir.join(".git")).unwrap();
+        fs::create_dir_all(proj_dir.join(".vergil")).unwrap();
+
+        // Invalid shell string & path traversal in .vergil.yaml must never be startable
+        fs::write(
+            proj_dir.join(".vergil.yaml"),
+            "start_cmd: \"echo hi\"\ncwd: \"../outside\"\n",
+        )
+        .unwrap();
+
+        let recorded_ts = fixed_now("2026-12-28T20:00:00+03:00").timestamp() as f64;
+        fs::write(
+            proj_dir.join(".vergil").join("managed-runner.json"),
+            format!(
+                r#"{{"pid":71234,"started_at_unix_secs":{recorded_ts},"started_at":"2026-12-28T20:00:00+03:00","source":"vergil_start"}}"#
+            ),
+        )
+        .unwrap();
+
+        // OS inspector reports PID 71234 started 10s later (> PID_TIME_TOLERANCE_SECONDS) -> PID reused!
+        let inspector: ProcessInspector = Arc::new(move |pid| {
+            if pid == 71234 {
+                Some(ProcessProbe {
+                    running: true,
+                    is_zombie: false,
+                    create_time_secs: recorded_ts + PID_TIME_TOLERANCE_SECONDS + 8.0,
+                })
+            } else {
+                None
+            }
+        });
+
+        let killed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let killed_ref = Arc::clone(&killed);
+        let kill_fn: KillFn = Arc::new(move |pid| {
+            killed_ref.lock().unwrap().push(pid);
+            Ok(())
+        });
+
+        let mut cfg = base_config(vec![watch]);
+        cfg.config_path = Some(cfg_dir.join("config.yaml"));
+        cfg.security.allow_remote_start = true;
+        cfg.security.allow_remote_stop = true;
+
+        let collector = make_collector(
+            cfg,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-28T20:05:00+03:00"),
+            inspector,
+            noop_git(),
+            kill_fn,
+            noop_spawn(1),
+        )
+        .with_approval_store_path(approval_path);
+
+        let detail = collector.get_detail("drift-app").unwrap();
+        assert!(!detail.can_start);
+        assert!(!detail.can_hard_stop);
+        assert_eq!(detail.state, "IDLE");
+        assert!(!detail.runner.as_ref().is_some_and(|r| r.pid_alive));
+
+        // Force stop must refuse to kill the reused PID
+        let stop_err = collector
+            .execute_stop("drift-app", "force", Some("drift-app"))
+            .unwrap_err();
+        assert_eq!(stop_err.status_code(), 409);
+        assert_eq!(stop_err.error_code(), "runner_not_alive");
+        assert!(killed.lock().unwrap().is_empty());
+
+        // Start must also be rejected for invalid .vergil.yaml
+        let start_err = collector.execute_start("drift-app").unwrap_err();
+        assert_eq!(start_err.status_code(), 403);
     }
 }

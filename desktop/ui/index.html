@@ -139,6 +139,22 @@
             <div class="connect-grid">
               <!-- SOL SÜTUN (~58%): İZLENEN KLASÖRLER + EŞLİ CİHAZLAR -->
               <div class="connect-left">
+                <div
+                  id="pending-approvals-strip"
+                  class="approval-notice-strip hidden"
+                  role="status"
+                >
+                  <span class="approval-notice-dot" aria-hidden="true"></span>
+                  <span id="pending-approvals-text" class="approval-notice-text"></span>
+                  <button
+                    type="button"
+                    id="btn-review-pending-approvals"
+                    class="btn btn-amber btn-xs"
+                  >
+                    Ayarlar'da İncele
+                  </button>
+                </div>
+
                 <section class="console-section" aria-labelledby="heading-watch-roots">
                   <div class="section-head">
                     <div class="section-title-row">
@@ -355,6 +371,36 @@
                     </span>
                   </label>
                 </div>
+              </section>
+
+              <!-- PROJE KOMUT ONAYLARI (.vergil.yaml) -->
+              <section
+                class="console-section"
+                id="settings-approvals-section"
+                aria-labelledby="heading-command-approvals"
+              >
+                <div class="section-head">
+                  <div class="section-title-row">
+                    <h2 id="heading-command-approvals" class="section-label">
+                      Proje Komut Onayları
+                      <span class="section-label-code">(.vergil.yaml)</span>
+                    </h2>
+                    <span id="cmd-approvals-count" class="section-count mono">0</span>
+                  </div>
+                  <button type="button" id="btn-cmd-approvals-refresh" class="btn btn-ghost btn-sm">
+                    Yenile
+                  </button>
+                </div>
+
+                <p id="cmd-approvals-empty" class="empty-line">
+                  İzlenen klasörlerde <code>.vergil.yaml</code> <code>start_cmd</code> tanımlı proje bulunmadı.
+                </p>
+
+                <ul
+                  id="cmd-approvals-list"
+                  class="flat-list hidden"
+                  aria-label="Proje komut onayları listesi"
+                ></ul>
               </section>
 
               <!-- İZLENEN KLASÖRLER -->

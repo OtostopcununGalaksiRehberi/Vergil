@@ -1,5 +1,6 @@
 //! Shared application state and API v1 response builders used by the P2P RPC server.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, SecondsFormat};
@@ -8,6 +9,7 @@ use serde::Serialize;
 use crate::collectors::projects::{ProjectCollector, ProjectOverviewItem};
 use crate::collectors::quotas::{QuotaCollector, QuotaItem};
 use crate::collectors::stats::StatsCollector;
+use crate::command_approvals::CommandApprovalStore;
 use crate::config::VergilConfig;
 
 /// Clock provider returning the current local [`DateTime`].
@@ -31,11 +33,25 @@ impl AppState {
 
     /// Construct [`AppState`] with an injectable clock (for deterministic tests).
     pub fn with_now(config: VergilConfig, now_fn: NowFn) -> Self {
+        let approval_store_path = config
+            .config_path
+            .as_deref()
+            .and_then(|p| CommandApprovalStore::path_for_config(Some(p)).ok());
+        Self::with_now_and_approval_store(config, now_fn, approval_store_path)
+    }
+
+    /// Construct [`AppState`] with an injectable clock and explicit command approval store path.
+    pub fn with_now_and_approval_store(
+        config: VergilConfig,
+        now_fn: NowFn,
+        approval_store_path: Option<PathBuf>,
+    ) -> Self {
         let config_arc = Arc::new(config);
-        let projects = Arc::new(ProjectCollector::new(
-            Arc::clone(&config_arc),
-            Arc::clone(&now_fn),
-        ));
+        let mut collector = ProjectCollector::new(Arc::clone(&config_arc), Arc::clone(&now_fn));
+        if let Some(path) = approval_store_path {
+            collector = collector.with_approval_store_path(path);
+        }
+        let projects = Arc::new(collector);
         Self::with_project_collector(config_arc, projects, now_fn)
     }
 

@@ -27,6 +27,7 @@
     qrCountdownTimer: null,
     watchRoots: [],
     deepseekLedgerPaths: [],
+    commandApprovals: [],
     statsRange: "all",
     statsData: null,
     statsError: null,
@@ -40,8 +41,11 @@
       p2pStatus: false,
       issueQr: false,
       stats: false,
+      commandApprovals: false,
     },
     revokingPeers: new Set(),
+    approvingSlugs: new Set(),
+    revokingSlugs: new Set(),
   };
 
   const els = {};
@@ -336,6 +340,10 @@
       if (!state.statsLoaded && !state.busy.stats) {
         refreshStats(state.statsRange);
       }
+    }
+
+    if (isSettings && !state.busy.commandApprovals) {
+      refreshCommandApprovals(true);
     }
   }
 
@@ -718,6 +726,218 @@
     }
   }
 
+  function renderCommandApprovals() {
+    const list = Array.isArray(state.commandApprovals)
+      ? state.commandApprovals
+      : [];
+
+    // 1. Compact single-line notice in Bağlantı & QR left column (only when pending/changed exist)
+    const attentionItems = list.filter(function (item) {
+      return item && (item.status === "pending" || item.status === "changed");
+    });
+    if (attentionItems.length > 0) {
+      const hasChanged = attentionItems.some(function (item) {
+        return item.status === "changed";
+      });
+      const count = attentionItems.length;
+      els.pendingApprovalsText.textContent = hasChanged
+        ? String(count) + " proje komutu (.vergil.yaml) onay veya yeniden onay bekliyor."
+        : String(count) + " proje komutu (.vergil.yaml) onay bekliyor.";
+      els.pendingApprovalsStrip.classList.remove("hidden");
+    } else {
+      els.pendingApprovalsText.textContent = "";
+      els.pendingApprovalsStrip.classList.add("hidden");
+    }
+
+    // 2. Settings tab section: Proje Komut Onayları (.vergil.yaml)
+    els.cmdApprovalsCount.textContent = String(list.length);
+    els.cmdApprovalsList.replaceChildren();
+
+    if (list.length === 0) {
+      els.cmdApprovalsEmpty.classList.remove("hidden");
+      els.cmdApprovalsList.classList.add("hidden");
+      return;
+    }
+
+    els.cmdApprovalsEmpty.classList.add("hidden");
+    els.cmdApprovalsList.classList.remove("hidden");
+
+    list.forEach(function (item) {
+      const slug = String(item && item.slug ? item.slug : "").trim();
+      const name = String(item && item.name ? item.name : "").trim() || slug;
+      const status = String(item && item.status ? item.status : "pending").trim();
+      const cmdPreview = String(
+        item && item.command_preview ? item.command_preview : ""
+      );
+      const cwd = String(item && item.cwd ? item.cwd : ".").trim() || ".";
+      const sha256 = String(item && item.sha256 ? item.sha256 : "").trim();
+      const shaShort =
+        String(item && item.sha256_short ? item.sha256_short : "").trim() ||
+        sha256.slice(0, 12);
+
+      const li = document.createElement("li");
+      li.className = "flat-row approval-row";
+
+      const info = document.createElement("div");
+      info.className = "approval-info";
+
+      const head = document.createElement("div");
+      head.className = "approval-head";
+
+      const projEl = document.createElement("span");
+      projEl.className = "approval-project";
+      projEl.textContent = name;
+      if (slug && slug !== name) {
+        projEl.title = slug;
+      }
+
+      const badgeEl = document.createElement("span");
+      if (status === "approved") {
+        badgeEl.className = "approval-badge is-green";
+        badgeEl.textContent = "Onaylı";
+      } else if (status === "changed") {
+        badgeEl.className = "approval-badge is-amber";
+        badgeEl.textContent = "Değişti";
+      } else {
+        badgeEl.className = "approval-badge is-amber";
+        badgeEl.textContent = "Onay Bekliyor";
+      }
+
+      head.appendChild(projEl);
+      head.appendChild(badgeEl);
+
+      const cmdEl = document.createElement("code");
+      cmdEl.className = "approval-cmd mono";
+      cmdEl.textContent = cmdPreview;
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "approval-meta";
+
+      const shaWrap = document.createElement("span");
+      shaWrap.textContent = "SHA-256: ";
+      const shaCode = document.createElement("code");
+      shaCode.className = "approval-meta-code mono";
+      shaCode.textContent = shaShort || "—";
+      if (sha256) {
+        shaCode.title = sha256;
+      }
+      shaWrap.appendChild(shaCode);
+      metaEl.appendChild(shaWrap);
+
+      if (cwd && cwd !== ".") {
+        const cwdWrap = document.createElement("span");
+        cwdWrap.textContent = "Dizin: ";
+        const cwdCode = document.createElement("code");
+        cwdCode.className = "approval-meta-code mono";
+        cwdCode.textContent = cwd;
+        cwdWrap.appendChild(cwdCode);
+        metaEl.appendChild(cwdWrap);
+      }
+
+      info.appendChild(head);
+      info.appendChild(cmdEl);
+      info.appendChild(metaEl);
+
+      const actions = document.createElement("div");
+      actions.className = "approval-actions";
+
+      const isApproving = state.approvingSlugs.has(slug);
+      const isRevoking = state.revokingSlugs.has(slug);
+      const rowBusy = isApproving || isRevoking;
+
+      if (status === "pending" || status === "changed") {
+        const approveBtn = document.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "btn btn-amber btn-sm";
+        approveBtn.disabled = rowBusy || !slug || !sha256;
+        approveBtn.textContent = isApproving ? "Onaylanıyor…" : "Onayla";
+        approveBtn.addEventListener("click", function () {
+          handleApproveProjectCommand(slug, sha256, name);
+        });
+        actions.appendChild(approveBtn);
+      }
+
+      if (status === "approved" || status === "changed") {
+        const revokeBtn = document.createElement("button");
+        revokeBtn.type = "button";
+        revokeBtn.className = "btn btn-ghost btn-sm";
+        revokeBtn.disabled = rowBusy || !slug;
+        revokeBtn.textContent = isRevoking ? "Kaldırılıyor…" : "Onayı Kaldır";
+        revokeBtn.addEventListener("click", function () {
+          handleRevokeProjectCommand(slug, name);
+        });
+        actions.appendChild(revokeBtn);
+      }
+
+      li.appendChild(info);
+      li.appendChild(actions);
+      els.cmdApprovalsList.appendChild(li);
+    });
+  }
+
+  async function refreshCommandApprovals(silent) {
+    if (state.busy.commandApprovals) return;
+    state.busy.commandApprovals = true;
+    els.btnCmdApprovalsRefresh.disabled = true;
+
+    try {
+      const items = await invokeIpc("list_project_command_approvals");
+      state.commandApprovals = Array.isArray(items) ? items : [];
+      renderCommandApprovals();
+    } catch (err) {
+      if (!silent) {
+        showToast(formatError(err), "error");
+      }
+    } finally {
+      state.busy.commandApprovals = false;
+      els.btnCmdApprovalsRefresh.disabled = false;
+    }
+  }
+
+  async function handleApproveProjectCommand(slug, expectedSha256, projectName) {
+    if (!slug || !expectedSha256 || state.approvingSlugs.has(slug)) return;
+    state.approvingSlugs.add(slug);
+    renderCommandApprovals();
+
+    try {
+      await invokeIpc("approve_project_command", {
+        slug: slug,
+        expectedSha256: expectedSha256,
+      });
+      await Promise.all([refreshCommandApprovals(true), refreshP2pStatus(true)]);
+      showToast(
+        "'" + projectName + "' projesinin .vergil.yaml komutu onaylandı.",
+        "success"
+      );
+    } catch (err) {
+      showToast(formatError(err), "error");
+      await refreshCommandApprovals(true);
+    } finally {
+      state.approvingSlugs.delete(slug);
+      renderCommandApprovals();
+    }
+  }
+
+  async function handleRevokeProjectCommand(slug, projectName) {
+    if (!slug || state.revokingSlugs.has(slug)) return;
+    state.revokingSlugs.add(slug);
+    renderCommandApprovals();
+
+    try {
+      await invokeIpc("revoke_project_command", { slug: slug });
+      await Promise.all([refreshCommandApprovals(true), refreshP2pStatus(true)]);
+      showToast(
+        "'" + projectName + "' projesinin komut onayı kaldırıldı.",
+        "success"
+      );
+    } catch (err) {
+      showToast(formatError(err), "error");
+    } finally {
+      state.revokingSlugs.delete(slug);
+      renderCommandApprovals();
+    }
+  }
+
   function renderDeepseekLedgerPaths() {
     const paths = state.deepseekLedgerPaths;
     els.deepseekLedgerList.replaceChildren();
@@ -894,7 +1114,7 @@
       state.appState = updatedState;
       state.statsLoaded = false;
       populateSettingsForm(updatedState);
-      await refreshP2pStatus(true);
+      await Promise.all([refreshP2pStatus(true), refreshCommandApprovals(true)]);
       renderRailStatus();
 
       if (fromSettingsTab) {
@@ -1209,7 +1429,11 @@
     els.btnRefreshLabel.textContent = "…";
 
     try {
-      const tasks = [refreshAppState(), refreshP2pStatus(true)];
+      const tasks = [
+        refreshAppState(),
+        refreshP2pStatus(true),
+        refreshCommandApprovals(true),
+      ];
       if (!isInitial && state.activeTab === "stats") {
         tasks.push(refreshStats(state.statsRange));
       }
@@ -1259,6 +1483,11 @@
     els.panelSettings = document.getElementById("panel-settings");
 
     // Bağlantı & QR
+    els.pendingApprovalsStrip = document.getElementById("pending-approvals-strip");
+    els.pendingApprovalsText = document.getElementById("pending-approvals-text");
+    els.btnReviewPendingApprovals = document.getElementById(
+      "btn-review-pending-approvals"
+    );
     els.quickRootsCount = document.getElementById("quick-roots-count");
     els.quickRootsEmpty = document.getElementById("quick-roots-empty");
     els.quickRootsList = document.getElementById("quick-roots-list");
@@ -1305,6 +1534,16 @@
     els.settingsRootsEmpty = document.getElementById("settings-roots-empty");
     els.settingsRootsList = document.getElementById("settings-roots-list");
     els.btnPickFolderSettings = document.getElementById("btn-pick-folder-settings");
+
+    els.settingsApprovalsSection = document.getElementById(
+      "settings-approvals-section"
+    );
+    els.cmdApprovalsCount = document.getElementById("cmd-approvals-count");
+    els.cmdApprovalsEmpty = document.getElementById("cmd-approvals-empty");
+    els.cmdApprovalsList = document.getElementById("cmd-approvals-list");
+    els.btnCmdApprovalsRefresh = document.getElementById(
+      "btn-cmd-approvals-refresh"
+    );
 
     els.cfgDeepseekEnv = document.getElementById("cfg-deepseek-env");
     els.cfgWarnBalance = document.getElementById("cfg-warn-balance");
@@ -1362,6 +1601,15 @@
     });
 
     // Bağlantı & QR
+    els.btnReviewPendingApprovals.addEventListener("click", function () {
+      switchTab("settings");
+      if (els.settingsApprovalsSection) {
+        els.settingsApprovalsSection.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    });
     els.btnPickFolderMain.addEventListener("click", function () {
       handlePickWatchFolder(true);
     });
@@ -1382,6 +1630,9 @@
     });
 
     // Ayarlar
+    els.btnCmdApprovalsRefresh.addEventListener("click", function () {
+      refreshCommandApprovals(false);
+    });
     els.btnPickFolderSettings.addEventListener("click", function () {
       handlePickWatchFolder(false);
     });

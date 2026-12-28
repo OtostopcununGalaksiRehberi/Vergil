@@ -15,7 +15,12 @@ use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
+use crate::collectors::projects::{validate_slug_syntax, DiscoveredProject, ProjectCollector};
 use crate::collectors::stats::{StatsCollector, StatsError, StatsResponse, VALID_RANGES};
+use crate::command_approvals::{
+    format_argv_preview, format_relative_cwd_display, parse_vergil_yaml_runner, ApprovalStatus,
+    CommandApprovalStore, VergilYamlRunnerSpec,
+};
 use crate::config::{self, ModulesConfig, VergilConfig};
 use crate::p2p::store::{AuthorizedPeer, DEFAULT_PAIR_TOKEN_TTL_SECS};
 use crate::p2p::{P2pManager, P2pStatusSnapshot};
@@ -207,6 +212,138 @@ pub struct P2pPairingQrDto {
     pub node_id: String,
     pub relay_url: Option<String>,
     pub expires_in_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectCommandApprovalDto {
+    pub slug: String,
+    pub name: String,
+    pub command_preview: String,
+    pub cwd: String,
+    pub sha256: String,
+    pub sha256_short: String,
+    pub status: String,
+}
+
+fn build_command_approval_dto(
+    proj: &DiscoveredProject,
+    spec: &VergilYamlRunnerSpec,
+    status: ApprovalStatus,
+) -> ProjectCommandApprovalDto {
+    ProjectCommandApprovalDto {
+        slug: proj.slug.clone(),
+        name: proj.name.clone(),
+        command_preview: format_argv_preview(&spec.command),
+        cwd: format_relative_cwd_display(&proj.path, &spec.cwd),
+        sha256: spec.sha256.clone(),
+        sha256_short: spec.sha256.chars().take(12).collect(),
+        status: status.as_str().to_string(),
+    }
+}
+
+fn approval_status_sort_rank(status: &str) -> u8 {
+    match status {
+        "changed" => 0,
+        "pending" => 1,
+        _ => 2,
+    }
+}
+
+/// Scan watched projects for `.vergil.yaml` `start_cmd` definitions and evaluate their
+/// local SHA-256 approval state against `approval_store_path`.
+pub fn list_project_command_approvals_for_config(
+    cfg: &VergilConfig,
+    approval_store_path: &Path,
+) -> Result<Vec<ProjectCommandApprovalDto>, String> {
+    let collector = ProjectCollector::new(Arc::new(cfg.clone()), Arc::new(Local::now))
+        .with_approval_store_path(approval_store_path.to_path_buf());
+    let projects = collector.scan(true);
+    let store = CommandApprovalStore::load(approval_store_path)?;
+
+    let mut items = Vec::new();
+    for proj in &projects {
+        if let Some(spec) = parse_vergil_yaml_runner(&proj.path) {
+            let status = store.evaluate(&proj.slug, &proj.path, &spec);
+            items.push(build_command_approval_dto(proj, &spec, status));
+        }
+    }
+
+    items.sort_by(|a, b| {
+        approval_status_sort_rank(&a.status)
+            .cmp(&approval_status_sort_rank(&b.status))
+            .then_with(|| a.slug.cmp(&b.slug))
+    });
+
+    Ok(items)
+}
+
+/// Verify current `.vergil.yaml` SHA-256 against `expected_sha256` (TOCTOU guard),
+/// persist approval atomically to `approval_store_path`, and refresh `manager`'s live state.
+pub async fn approve_project_command_with_manager(
+    cfg: &VergilConfig,
+    approval_store_path: &Path,
+    slug: &str,
+    expected_sha256: &str,
+    manager: &P2pManager,
+    app_handle: Option<AppHandle>,
+) -> Result<ProjectCommandApprovalDto, String> {
+    let trimmed_slug = slug.trim();
+    validate_slug_syntax(trimmed_slug)
+        .map_err(|err| format!("Geçersiz proje kimliği: {err}"))?;
+
+    let collector = ProjectCollector::new(Arc::new(cfg.clone()), Arc::new(Local::now))
+        .with_approval_store_path(approval_store_path.to_path_buf());
+    let proj = collector
+        .resolve_project(trimmed_slug)
+        .map_err(|err| format!("Proje bulunamadı: {err}"))?;
+    let spec = parse_vergil_yaml_runner(&proj.path).ok_or_else(|| {
+        format!(
+            "'{}' projesinde geçerli bir .vergil.yaml start_cmd tanımı bulunamadı.",
+            proj.slug
+        )
+    })?;
+
+    let mut store = CommandApprovalStore::load(approval_store_path)?;
+    let _entry = store.approve(&proj.slug, &proj.path, &spec, expected_sha256)?;
+
+    let _ = manager.reload_config(cfg.clone(), app_handle).await;
+    Ok(build_command_approval_dto(
+        &proj,
+        &spec,
+        ApprovalStatus::Approved,
+    ))
+}
+
+/// Revoke local SHA-256 command approval for `slug` and refresh `manager`'s live state.
+pub async fn revoke_project_command_with_manager(
+    cfg: &VergilConfig,
+    approval_store_path: &Path,
+    slug: &str,
+    manager: &P2pManager,
+    app_handle: Option<AppHandle>,
+) -> Result<bool, String> {
+    let trimmed_slug = slug.trim();
+    validate_slug_syntax(trimmed_slug)
+        .map_err(|err| format!("Geçersiz proje kimliği: {err}"))?;
+
+    let mut store = CommandApprovalStore::load(approval_store_path)?;
+    let revoked = store.revoke(trimmed_slug)?;
+    let _ = manager.reload_config(cfg.clone(), app_handle).await;
+    Ok(revoked)
+}
+
+fn load_config_and_approval_store_path() -> Result<(VergilConfig, PathBuf), String> {
+    match config::load_config(None) {
+        Ok(cfg) => {
+            let store_path = CommandApprovalStore::path_for_config(cfg.config_path.as_deref())?;
+            Ok((cfg, store_path))
+        }
+        Err(_) => {
+            let cfg = VergilConfig::default();
+            let store_path = CommandApprovalStore::path_for_config(None)?;
+            Ok((cfg, store_path))
+        }
+    }
 }
 
 fn strip_xml_prolog(raw: &str) -> &str {
@@ -497,6 +634,68 @@ pub async fn revoke_p2p_peer(
     let updated = revoke_p2p_peer_from_manager(&p2p_manager, &trimmed).await?;
     logging::info(format!("Revoked P2P peer authorization: {trimmed}"));
     Ok(updated)
+}
+
+/// Local-only IPC command: scan `watch_roots` for `.vergil.yaml` `start_cmd` runners and
+/// return their SHA-256 approval status (`approved`, `pending`, or `changed`).
+#[tauri::command]
+pub async fn list_project_command_approvals() -> Result<Vec<ProjectCommandApprovalDto>, String> {
+    tokio::task::spawn_blocking(|| {
+        let (cfg, store_path) = load_config_and_approval_store_path()?;
+        list_project_command_approvals_for_config(&cfg, &store_path)
+    })
+    .await
+    .map_err(|err| format!("Komut onay listesi okunamadı: {err}"))?
+}
+
+/// Local-only IPC command: approve a project's `.vergil.yaml` `start_cmd` after verifying
+/// TOCTOU `expected_sha256`, persist atomically to `approved_commands.json`, and refresh P2P state.
+#[tauri::command]
+pub async fn approve_project_command(
+    slug: String,
+    expected_sha256: String,
+    app_handle: AppHandle,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<ProjectCommandApprovalDto, String> {
+    let (cfg, store_path) = load_config_and_approval_store_path()?;
+    let dto = approve_project_command_with_manager(
+        &cfg,
+        &store_path,
+        &slug,
+        &expected_sha256,
+        &p2p_manager,
+        Some(app_handle),
+    )
+    .await?;
+    logging::info(format!(
+        "Approved .vergil.yaml command for project '{}' (sha256={})",
+        dto.slug, dto.sha256_short
+    ));
+    Ok(dto)
+}
+
+/// Local-only IPC command: revoke a project's `.vergil.yaml` `start_cmd` approval
+/// and refresh P2P state.
+#[tauri::command]
+pub async fn revoke_project_command(
+    slug: String,
+    app_handle: AppHandle,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<bool, String> {
+    let trimmed = slug.trim().to_string();
+    let (cfg, store_path) = load_config_and_approval_store_path()?;
+    let revoked = revoke_project_command_with_manager(
+        &cfg,
+        &store_path,
+        &trimmed,
+        &p2p_manager,
+        Some(app_handle),
+    )
+    .await?;
+    logging::info(format!(
+        "Revoked .vergil.yaml command approval for project '{trimmed}' (removed={revoked})"
+    ));
+    Ok(revoked)
 }
 
 /// Validate the optional stats range parameter (`"7d"`, `"30d"`, or `"all"`, defaulting to `"all"`).
@@ -999,6 +1198,139 @@ mod tests {
                 "AppStateDto must not expose legacy field {forbidden:?}: {dto_json}"
             );
         }
+
+        manager.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn command_approval_ipc_lists_approves_enforces_toctou_and_revokes() {
+        let tmp = TempDir::new().expect("tempdir");
+        let watch_dir = tmp.path().join("watched");
+        let cfg_dir = tmp.path().join("cfg");
+        fs::create_dir_all(&watch_dir).expect("mkdir watch_dir");
+        fs::create_dir_all(&cfg_dir).expect("mkdir cfg_dir");
+
+        // Project A: valid .vergil.yaml start_cmd + nested cwd + ignored stop_cmd
+        let proj_a = watch_dir.join("proj-alpha");
+        fs::create_dir_all(proj_a.join(".git")).expect("mkdir .git");
+        fs::create_dir_all(proj_a.join("runner")).expect("mkdir runner");
+        fs::write(
+            proj_a.join(".vergil.yaml"),
+            "start_cmd: [\"python\", \"-u\", \"run.py\"]\ncwd: \"runner\"\nstop_cmd: [\"echo\", \"ignored\"]\n",
+        )
+        .expect("write proj-alpha yaml");
+
+        // Project B: invalid plain shell string -> excluded from approval list
+        let proj_b = watch_dir.join("proj-invalid");
+        fs::create_dir_all(proj_b.join(".git")).expect("mkdir .git");
+        fs::write(proj_b.join(".vergil.yaml"), "start_cmd: \"echo hi\"\n")
+            .expect("write proj-invalid yaml");
+
+        let cfg_path = cfg_dir.join("config.yaml");
+        let approval_store_path =
+            CommandApprovalStore::path_for_config(Some(&cfg_path)).expect("approval store path");
+
+        let mut cfg = VergilConfig {
+            watch_roots: vec![watch_dir],
+            config_path: Some(cfg_path),
+            ..VergilConfig::default()
+        };
+        cfg.security.allow_remote_start = true;
+
+        let p2p_store = Arc::new(
+            P2pStore::load_or_create(cfg_dir.join(P2P_STATE_FILENAME)).expect("create p2p store"),
+        );
+        let manager = P2pManager::with_store(Arc::clone(&p2p_store));
+        let initial_snap = manager
+            .start_local_with_state(AppState::from_config(cfg.clone()), Arc::clone(&p2p_store))
+            .await;
+        let initial_node_id = initial_snap.node_id.clone().expect("node_id");
+
+        // 1. Initial list shows only proj-alpha as pending
+        let initial_list =
+            list_project_command_approvals_for_config(&cfg, &approval_store_path).expect("list");
+        assert_eq!(initial_list.len(), 1);
+        assert_eq!(initial_list[0].slug, "proj-alpha");
+        assert_eq!(initial_list[0].status, "pending");
+        assert_eq!(initial_list[0].command_preview, "python -u run.py");
+        assert_eq!(initial_list[0].cwd, "runner");
+        assert_eq!(initial_list[0].sha256.len(), 64);
+        assert_eq!(initial_list[0].sha256_short.len(), 12);
+        let sha_v1 = initial_list[0].sha256.clone();
+
+        // 2. TOCTOU test: file mutates before approve call -> old expected_sha256 rejected!
+        fs::write(
+            proj_a.join(".vergil.yaml"),
+            "start_cmd: [\"python\", \"-u\", \"run.py\", \"--extra\"]\ncwd: \"runner\"\n",
+        )
+        .expect("mutate yaml before approve");
+
+        let toctou_err = approve_project_command_with_manager(
+            &cfg,
+            &approval_store_path,
+            "proj-alpha",
+            &sha_v1,
+            &manager,
+            None,
+        )
+        .await
+        .expect_err("stale expected_sha256 must be rejected");
+        assert!(toctou_err.contains("TOCTOU"));
+
+        // 3. Re-list gets new SHA-256 -> approve succeeds and preserves P2P NodeId
+        let refreshed_list =
+            list_project_command_approvals_for_config(&cfg, &approval_store_path).expect("relist");
+        let sha_v2 = refreshed_list[0].sha256.clone();
+        assert_ne!(sha_v2, sha_v1);
+
+        let approved_dto = approve_project_command_with_manager(
+            &cfg,
+            &approval_store_path,
+            "proj-alpha",
+            &sha_v2,
+            &manager,
+            None,
+        )
+        .await
+        .expect("approve v2");
+        assert_eq!(approved_dto.status, "approved");
+        assert_eq!(approved_dto.sha256, sha_v2);
+        assert_eq!(
+            manager.status().await.node_id.as_deref(),
+            Some(initial_node_id.as_str())
+        );
+
+        let after_approve =
+            list_project_command_approvals_for_config(&cfg, &approval_store_path)
+                .expect("list after approve");
+        assert_eq!(after_approve[0].status, "approved");
+
+        // 4. Mutate single character after approval -> list reports "changed"
+        fs::write(
+            proj_a.join(".vergil.yaml"),
+            "start_cmd: [\"python\", \"-u\", \"run.py\", \"--extrA\"]\ncwd: \"runner\"\n",
+        )
+        .expect("mutate after approve");
+        let after_mutate =
+            list_project_command_approvals_for_config(&cfg, &approval_store_path)
+                .expect("list after mutate");
+        assert_eq!(after_mutate[0].status, "changed");
+
+        // 5. Revoke clears approval and returns status to "pending"
+        let removed = revoke_project_command_with_manager(
+            &cfg,
+            &approval_store_path,
+            "proj-alpha",
+            &manager,
+            None,
+        )
+        .await
+        .expect("revoke");
+        assert!(removed);
+        let after_revoke =
+            list_project_command_approvals_for_config(&cfg, &approval_store_path)
+                .expect("list after revoke");
+        assert_eq!(after_revoke[0].status, "pending");
 
         manager.shutdown().await;
     }
