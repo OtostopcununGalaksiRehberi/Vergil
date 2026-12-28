@@ -105,18 +105,48 @@ impl AppState {
 }
 
 #[derive(Serialize)]
-struct HealthResponse {
-    ok: bool,
-    version: &'static str,
-    server_time: String,
-    allow_remote_stop: bool,
+pub struct HealthResponse {
+    pub ok: bool,
+    pub version: &'static str,
+    pub server_time: String,
+    pub allow_remote_stop: bool,
 }
 
 #[derive(Serialize)]
-struct OverviewResponse {
-    generated_at: String,
-    quotas: Vec<QuotaItem>,
-    projects: Vec<ProjectOverviewItem>,
+pub struct OverviewResponse {
+    pub generated_at: String,
+    pub quotas: Vec<QuotaItem>,
+    pub projects: Vec<ProjectOverviewItem>,
+}
+
+/// Build the API v1 `/api/v1/health` payload from shared [`AppState`].
+pub fn build_health_response(state: &AppState) -> HealthResponse {
+    let now = (state.now_fn)();
+    HealthResponse {
+        ok: true,
+        version: env!("CARGO_PKG_VERSION"),
+        server_time: now.to_rfc3339_opts(SecondsFormat::Secs, false),
+        allow_remote_stop: state.config.server.allow_remote_stop,
+    }
+}
+
+/// Collect the API v1 `/api/v1/overview` payload from shared [`AppState`].
+pub async fn collect_overview_response(state: &AppState) -> Result<OverviewResponse, String> {
+    let quotas = Arc::clone(&state.quotas);
+    let projects = Arc::clone(&state.projects);
+    let now_fn = Arc::clone(&state.now_fn);
+
+    tokio::task::spawn_blocking(move || {
+        let quota_items = quotas.collect_all();
+        let project_items = projects.list_overview();
+        OverviewResponse {
+            generated_at: (now_fn)().to_rfc3339_opts(SecondsFormat::Secs, false),
+            quotas: quota_items,
+            projects: project_items,
+        }
+    })
+    .await
+    .map_err(|join_err| format!("Overview collector task failed: {join_err}"))
 }
 
 #[derive(Deserialize)]
@@ -152,37 +182,17 @@ fn project_error_response(err: ProjectError) -> Response {
 }
 
 async fn get_health(State(state): State<AppState>) -> Json<HealthResponse> {
-    let now = (state.now_fn)();
-    Json(HealthResponse {
-        ok: true,
-        version: env!("CARGO_PKG_VERSION"),
-        server_time: now.to_rfc3339_opts(SecondsFormat::Secs, false),
-        allow_remote_stop: state.config.server.allow_remote_stop,
-    })
+    Json(build_health_response(&state))
 }
 
 async fn get_overview(State(state): State<AppState>) -> Response {
-    let quotas = Arc::clone(&state.quotas);
-    let projects = Arc::clone(&state.projects);
-    let now_fn = Arc::clone(&state.now_fn);
-
-    match tokio::task::spawn_blocking(move || {
-        let quota_items = quotas.collect_all();
-        let project_items = projects.list_overview();
-        OverviewResponse {
-            generated_at: (now_fn)().to_rfc3339_opts(SecondsFormat::Secs, false),
-            quotas: quota_items,
-            projects: project_items,
-        }
-    })
-    .await
-    {
+    match collect_overview_response(&state).await {
         Ok(overview) => (StatusCode::OK, Json(overview)).into_response(),
-        Err(join_err) => (
+        Err(detail) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(ErrorBody {
                 error: "internal_error",
-                detail: format!("Overview collector task failed: {join_err}"),
+                detail,
             }),
         )
             .into_response(),

@@ -7,6 +7,7 @@ pub mod config;
 pub mod http;
 pub mod ipc;
 pub mod logging;
+pub mod p2p;
 pub mod tailscale;
 pub mod tray;
 

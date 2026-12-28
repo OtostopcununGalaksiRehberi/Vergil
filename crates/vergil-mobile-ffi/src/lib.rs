@@ -158,6 +158,9 @@ async fn ping_node_async(
             RpcResponse::Error { code, message } => {
                 Err(VergilFfiError::ProtocolError(format!("{code}: {message}")))
             }
+            other => Err(VergilFfiError::ProtocolError(format!(
+                "unexpected response for ping: {other:?}"
+            ))),
         }
     })
     .await;

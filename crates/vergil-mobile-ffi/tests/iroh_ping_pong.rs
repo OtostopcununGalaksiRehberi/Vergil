@@ -58,7 +58,9 @@ async fn ping_node_roundtrip_over_real_iroh_quic() {
             let req: RpcRequest = read_frame_async(&mut recv)
                 .await
                 .expect("read RpcRequest from client");
-            let RpcRequest::Ping { client_time_ms } = req;
+            let RpcRequest::Ping { client_time_ms } = req else {
+                panic!("expected Ping request, got {req:?}");
+            };
             assert!(client_time_ms > 0);
 
             let resp = RpcResponse::Pong {
