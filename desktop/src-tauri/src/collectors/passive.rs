@@ -578,6 +578,24 @@ pub fn find_matching_agent(
     snapshot: &ProcessSnapshot,
     project_dir: &Path,
 ) -> Option<AgentProcessMatch> {
+    find_matching_agent_filtered(snapshot, project_dir, None)
+}
+
+/// Find the best matching live CLI agent process with a specific `target_agent` name
+/// (e.g. `"claude"`, `"agy"`, `"codex"`) targeting `project_dir`.
+pub(crate) fn find_matching_agent_by_name(
+    snapshot: &ProcessSnapshot,
+    project_dir: &Path,
+    target_agent: &str,
+) -> Option<AgentProcessMatch> {
+    find_matching_agent_filtered(snapshot, project_dir, Some(target_agent))
+}
+
+fn find_matching_agent_filtered(
+    snapshot: &ProcessSnapshot,
+    project_dir: &Path,
+    only_agent: Option<&str>,
+) -> Option<AgentProcessMatch> {
     let by_pid: HashMap<u32, &ProcessEntry> = snapshot
         .processes
         .iter()
@@ -589,6 +607,11 @@ pub fn find_matching_agent(
         let Some(agent) = identify_cli_agent(proc) else {
             continue;
         };
+        if let Some(expected) = only_agent {
+            if !agent.eq_ignore_ascii_case(expected) {
+                continue;
+            }
+        }
         if !process_targets_project(proc, &by_pid, project_dir) {
             continue;
         }

@@ -20,9 +20,13 @@ use walkdir::WalkDir;
 
 use crate::config::{expand_path, VergilConfig};
 
+use super::adapters::{
+    AdapterContext, AdapterExternalDirs, AdapterRegistry, AgentMetric, AgentSnapshot,
+    MAX_AGENT_METRICS,
+};
 use super::passive::{
     default_process_snapshot, detect_passive, detect_recent_file_activity, find_matching_agent,
-    read_vergil_state_json, ProcessSnapshot, ProcessSnapshotFn,
+    read_vergil_state_json, PassiveDetection, ProcessSnapshot, ProcessSnapshotFn,
 };
 use super::progress::{resolve_progress, ProgressInfo};
 
@@ -199,6 +203,10 @@ pub struct ProjectOverviewItem {
     pub progress: Option<ProgressInfo>,
     #[serde(default)]
     pub detected_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_metrics: Vec<AgentMetric>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -221,6 +229,10 @@ pub struct ProjectDetail {
     pub progress: Option<ProgressInfo>,
     #[serde(default)]
     pub detected_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_metrics: Vec<AgentMetric>,
     pub live_events: Vec<LiveEvent>,
     pub git: Option<GitInfo>,
 }
@@ -283,7 +295,7 @@ pub fn format_iso_seconds(dt: DateTime<Local>) -> String {
     dt.to_rfc3339_opts(SecondsFormat::Secs, false)
 }
 
-fn nanos_to_local_dt(nanos: i128) -> Option<DateTime<Local>> {
+pub(crate) fn nanos_to_local_dt(nanos: i128) -> Option<DateTime<Local>> {
     let secs = nanos.div_euclid(1_000_000_000) as i64;
     let subsec_nanos = nanos.rem_euclid(1_000_000_000) as u32;
     DateTime::from_timestamp(secs, subsec_nanos).map(|dt| dt.with_timezone(&Local))
@@ -307,7 +319,7 @@ pub(crate) fn epoch_secs_to_local_dt(secs_f: f64) -> Option<DateTime<Local>> {
     DateTime::from_timestamp(adj_secs, adj_nanos).map(|dt| dt.with_timezone(&Local))
 }
 
-fn metadata_mtime_nanos(meta: &fs::Metadata) -> i128 {
+pub(crate) fn metadata_mtime_nanos(meta: &fs::Metadata) -> i128 {
     meta.modified()
         .ok()
         .map(|st| match st.duration_since(UNIX_EPOCH) {
@@ -413,7 +425,7 @@ fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 
 /// Resolve existing path prefix via `canonicalize` (resolving symlinks/junctions)
 /// and normalize any non-existent trailing components without failing.
-fn resolve_non_strict(path: &Path) -> PathBuf {
+pub(crate) fn resolve_non_strict(path: &Path) -> PathBuf {
     let stripped = strip_verbatim_prefix(path.to_path_buf());
     let abs = if stripped.is_absolute() {
         stripped
@@ -724,7 +736,7 @@ pub fn parse_bmad_yaml_str(content: &str) -> Result<BmadInfo, String> {
     })
 }
 
-fn truncate_clean_text(raw: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_clean_text(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() > max_chars {
         let keep = max_chars.saturating_sub(3);
@@ -749,7 +761,7 @@ fn extract_story_slug_from_run_file(path: &Path) -> Option<String> {
     }
 }
 
-fn read_tail_text_bounded(path: &Path, max_bytes: u64) -> Result<String, std::io::Error> {
+pub(crate) fn read_tail_text_bounded(path: &Path, max_bytes: u64) -> Result<String, std::io::Error> {
     use std::io::{Seek, SeekFrom};
 
     let mut file = fs::File::open(path)?;
@@ -776,7 +788,7 @@ fn read_tail_text_bounded(path: &Path, max_bytes: u64) -> Result<String, std::io
     }
 }
 
-fn extract_path_basename(raw_path: &str) -> Option<String> {
+pub(crate) fn extract_path_basename(raw_path: &str) -> Option<String> {
     let trimmed = raw_path.trim().trim_end_matches(['/', '\\']);
     if trimmed.is_empty() {
         return None;
@@ -812,7 +824,7 @@ fn looks_like_secret_value(val: &str) -> bool {
         || trimmed.starts_with("xox")
 }
 
-fn sanitize_command_preview(raw_cmd: &str) -> Option<String> {
+pub(crate) fn sanitize_command_preview(raw_cmd: &str) -> Option<String> {
     let first_line = raw_cmd.lines().map(str::trim).find(|l| !l.is_empty())?;
     let mut parts: Vec<String> = Vec::new();
     let mut redact_next = false;
@@ -1535,6 +1547,7 @@ struct ProjectRuntime {
     live_events: Vec<LiveEvent>,
     last_activity_dt: Option<DateTime<Local>>,
     detected_agent: Option<String>,
+    passive: Option<PassiveDetection>,
 }
 
 pub struct ProjectCollector {
@@ -1546,6 +1559,8 @@ pub struct ProjectCollector {
     git_runner: GitRunner,
     kill_fn: KillFn,
     spawn_fn: SpawnFn,
+    adapter_registry: Arc<AdapterRegistry>,
+    adapter_external_dirs: AdapterExternalDirs,
     scan_cache: Mutex<ScanCache>,
     git_cache: Mutex<HashMap<PathBuf, GitCacheEntry>>,
     bmad_cache: Mutex<HashMap<PathBuf, BmadCacheEntry>>,
@@ -1585,6 +1600,8 @@ impl ProjectCollector {
             git_runner,
             kill_fn,
             spawn_fn,
+            adapter_registry: Arc::new(AdapterRegistry::default()),
+            adapter_external_dirs: AdapterExternalDirs::from_os(),
             scan_cache: Mutex::new(ScanCache::default()),
             git_cache: Mutex::new(HashMap::new()),
             bmad_cache: Mutex::new(HashMap::new()),
@@ -1595,6 +1612,50 @@ impl ProjectCollector {
     pub fn with_process_snapshot_fn(mut self, process_snapshot_fn: ProcessSnapshotFn) -> Self {
         self.process_snapshot_fn = process_snapshot_fn;
         self
+    }
+
+    pub fn with_adapter_registry(mut self, adapter_registry: Arc<AdapterRegistry>) -> Self {
+        self.adapter_registry = adapter_registry;
+        self
+    }
+
+    pub fn with_adapter_external_dirs(
+        mut self,
+        adapter_external_dirs: AdapterExternalDirs,
+    ) -> Self {
+        self.adapter_external_dirs = adapter_external_dirs;
+        self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn probe_adapter(
+        &self,
+        proj: &DiscoveredProject,
+        snapshot: &ProcessSnapshot,
+        passive: Option<&PassiveDetection>,
+        bmad: Option<&BmadInfo>,
+        progress: Option<&ProgressInfo>,
+        git: Option<&GitInfo>,
+        now: DateTime<Local>,
+    ) -> Option<AgentSnapshot> {
+        let ctx = AdapterContext {
+            project_dir: &proj.path,
+            config: &self.config,
+            process_snapshot: snapshot,
+            passive,
+            bmad,
+            progress,
+            git,
+            now,
+            allow_remote_logs: self.config.security.allow_remote_logs,
+            claude_projects_dir: self.adapter_external_dirs.claude_projects_dir.clone(),
+            codex_sessions_dir: self.adapter_external_dirs.codex_sessions_dir.clone(),
+            vscode_global_storage_dir: self
+                .adapter_external_dirs
+                .vscode_global_storage_dir
+                .clone(),
+        };
+        self.adapter_registry.probe(&ctx)
     }
 
     /// Scan `watch_roots` and build the strict `{slug: DiscoveredProject}` whitelist.
@@ -2000,6 +2061,7 @@ impl ProjectCollector {
                     live_events: ralph.live_events,
                     last_activity_dt: ralph.last_activity_dt,
                     detected_agent,
+                    passive: None,
                 };
             }
 
@@ -2018,6 +2080,7 @@ impl ProjectCollector {
                     live_events: ralph.live_events,
                     last_activity_dt: ralph.last_activity_dt,
                     detected_agent: Some(matched.agent.to_string()),
+                    passive: None,
                 };
             }
 
@@ -2028,6 +2091,7 @@ impl ProjectCollector {
                     live_events: ralph.live_events,
                     last_activity_dt: ralph.last_activity_dt,
                     detected_agent: None,
+                    passive: None,
                 };
             }
 
@@ -2058,6 +2122,7 @@ impl ProjectCollector {
                             live_events: ralph.live_events,
                             last_activity_dt: merged_activity,
                             detected_agent: None,
+                            passive: None,
                         };
                     }
                 }
@@ -2069,6 +2134,7 @@ impl ProjectCollector {
                 live_events: ralph.live_events,
                 last_activity_dt: ralph.last_activity_dt,
                 detected_agent: None,
+                passive: None,
             };
         }
 
@@ -2095,12 +2161,17 @@ impl ProjectCollector {
             None
         };
 
+        let state = passive.state;
+        let last_activity_dt = passive.last_activity_at;
+        let detected_agent = passive.detected_agent.clone();
+
         ProjectRuntime {
-            state: passive.state,
+            state,
             runner,
             live_events: Vec::new(),
-            last_activity_dt: passive.last_activity_at,
-            detected_agent: passive.detected_agent,
+            last_activity_dt,
+            detected_agent,
+            passive: Some(passive),
         }
     }
 
@@ -2204,6 +2275,7 @@ impl ProjectCollector {
     pub fn list_overview(&self) -> Vec<ProjectOverviewItem> {
         let projects = self.scan(false);
         let snapshot = (self.process_snapshot_fn)();
+        let now_dt = (self.now_fn)();
         let mut results = Vec::with_capacity(projects.len());
 
         for proj in &projects {
@@ -2211,15 +2283,50 @@ impl ProjectCollector {
             let bmad_data = self.collect_bmad(proj);
             let runtime = self.resolve_runtime(proj, &snapshot);
 
-            let active_story = runtime.runner.as_ref().and_then(|r| r.active_story.clone());
+            let mut active_story = runtime.runner.as_ref().and_then(|r| r.active_story.clone());
             let progress = resolve_progress(&proj.path, bmad_data.as_ref(), active_story.as_deref());
+
+            let adapter_snapshot = self.probe_adapter(
+                proj,
+                &snapshot,
+                runtime.passive.as_ref(),
+                bmad_data.as_ref(),
+                progress.as_ref(),
+                git_data.as_ref(),
+                now_dt,
+            );
+
+            let mut detected_agent = runtime.detected_agent;
+            let mut state = runtime.state.to_string();
+            let mut adapter_activity_dt = None;
+            let mut agent_adapter = None;
+            let mut agent_metrics = Vec::new();
+
+            if let Some(snap) = adapter_snapshot {
+                if detected_agent.is_none() && !snap.agent_name.trim().is_empty() {
+                    detected_agent = Some(snap.agent_name.clone());
+                }
+                if active_story.is_none() && snap.active_task.is_some() {
+                    active_story = snap.active_task.clone();
+                }
+                if state == "IDLE" {
+                    if let Some(hint) = snap.state_hint.as_deref() {
+                        if hint != "IDLE" {
+                            state = hint.to_string();
+                        }
+                    }
+                }
+                adapter_activity_dt = snap.last_activity_at;
+                agent_adapter = Some(snap.adapter_id);
+                agent_metrics = snap.metrics.into_iter().take(MAX_AGENT_METRICS).collect();
+            }
 
             let commit_dt = git_data
                 .as_ref()
                 .and_then(|g| g.commits.first())
                 .and_then(|c| parse_timestamp_str(&c.at));
 
-            let last_activity_at = [runtime.last_activity_dt, commit_dt]
+            let last_activity_at = [runtime.last_activity_dt, commit_dt, adapter_activity_dt]
                 .into_iter()
                 .flatten()
                 .max()
@@ -2229,7 +2336,7 @@ impl ProjectCollector {
                 slug: proj.slug.clone(),
                 name: proj.name.clone(),
                 tier: proj.tier().to_string(),
-                state: runtime.state.to_string(),
+                state,
                 branch: git_data.as_ref().and_then(|g| g.branch.clone()),
                 dirty_count: git_data.as_ref().map_or(0, |g| g.dirty_count),
                 active_story,
@@ -2237,7 +2344,9 @@ impl ProjectCollector {
                 bmad_total: bmad_data.as_ref().map(|b| b.total),
                 last_activity_at,
                 progress,
-                detected_agent: runtime.detected_agent,
+                detected_agent,
+                agent_adapter,
+                agent_metrics,
             });
         }
 
@@ -2248,6 +2357,7 @@ impl ProjectCollector {
     pub fn get_detail(&self, slug: &str) -> Result<ProjectDetail, ProjectError> {
         let proj = self.resolve_project(slug)?;
         let snapshot = (self.process_snapshot_fn)();
+        let now_dt = (self.now_fn)();
         let git_data = self.collect_git(&proj);
         let bmad_data = self.collect_bmad(&proj);
         let runtime = self.resolve_runtime(&proj, &snapshot);
@@ -2255,7 +2365,47 @@ impl ProjectCollector {
         let active_story = runtime.runner.as_ref().and_then(|r| r.active_story.clone());
         let progress = resolve_progress(&proj.path, bmad_data.as_ref(), active_story.as_deref());
 
-        let pid_alive = runtime.runner.as_ref().is_some_and(|r| r.pid_alive);
+        let adapter_snapshot = self.probe_adapter(
+            &proj,
+            &snapshot,
+            runtime.passive.as_ref(),
+            bmad_data.as_ref(),
+            progress.as_ref(),
+            git_data.as_ref(),
+            now_dt,
+        );
+
+        let mut detected_agent = runtime.detected_agent;
+        let mut state = runtime.state.to_string();
+        let mut runner = runtime.runner;
+        let mut agent_adapter = None;
+        let mut agent_metrics = Vec::new();
+        let mut adapter_events = Vec::new();
+
+        if let Some(snap) = adapter_snapshot {
+            if detected_agent.is_none() && !snap.agent_name.trim().is_empty() {
+                detected_agent = Some(snap.agent_name.clone());
+            }
+            if let Some(ref task) = snap.active_task {
+                if let Some(ref mut r) = runner {
+                    if r.active_story.is_none() {
+                        r.active_story = Some(task.clone());
+                    }
+                }
+            }
+            if state == "IDLE" {
+                if let Some(hint) = snap.state_hint.as_deref() {
+                    if hint != "IDLE" {
+                        state = hint.to_string();
+                    }
+                }
+            }
+            agent_adapter = Some(snap.adapter_id);
+            agent_metrics = snap.metrics.into_iter().take(MAX_AGENT_METRICS).collect();
+            adapter_events = snap.recent_events;
+        }
+
+        let pid_alive = runner.as_ref().is_some_and(|r| r.pid_alive);
         let has_ralph = proj.ralph_dir.as_ref().is_some_and(|p| p.is_dir());
         let (stop_exists, stop_remote, _) = inspect_stop_md(&proj.path.join(".verify").join("ralph"));
         let has_non_vergil_stop = stop_exists && !stop_remote;
@@ -2269,13 +2419,16 @@ impl ProjectCollector {
         let can_soft_stop = allow_remote_stop
             && has_ralph
             && !stop_exists
-            && (pid_alive || matches!(runtime.state, "RUNNING" | "QUOTA_WAIT" | "ACTIVE"));
+            && (pid_alive || matches!(state.as_str(), "RUNNING" | "QUOTA_WAIT" | "ACTIVE"));
         let can_cancel_soft_stop = allow_remote_stop && has_ralph && stop_exists && stop_remote;
         let can_hard_stop = allow_remote_stop && pid_alive;
 
-        let mut runner = runtime.runner;
         let live_events = if allow_remote_logs {
-            runtime.live_events
+            if !runtime.live_events.is_empty() {
+                runtime.live_events
+            } else {
+                adapter_events
+            }
         } else {
             if let Some(ref mut r) = runner {
                 r.stop_md_preview = None;
@@ -2287,7 +2440,7 @@ impl ProjectCollector {
             slug: proj.slug.clone(),
             name: proj.name.clone(),
             tier: proj.tier().to_string(),
-            state: runtime.state.to_string(),
+            state,
             allow_remote_stop,
             can_start,
             can_soft_stop,
@@ -2296,7 +2449,9 @@ impl ProjectCollector {
             runner,
             bmad: bmad_data,
             progress,
-            detected_agent: runtime.detected_agent,
+            detected_agent,
+            agent_adapter,
+            agent_metrics,
             live_events,
             git: git_data,
         })
@@ -2648,6 +2803,7 @@ mod tests {
             spawn_fn,
         )
         .with_process_snapshot_fn(Arc::new(ProcessSnapshot::default))
+        .with_adapter_external_dirs(AdapterExternalDirs::none())
     }
 
     fn noop_git() -> GitRunner {
@@ -3972,5 +4128,104 @@ stories:
         let runner_disabled = detail_disabled.runner.expect("runner when logs disabled");
         assert!(runner_disabled.stop_md_exists);
         assert!(runner_disabled.stop_md_preview.is_none());
+    }
+
+    #[test]
+    fn project_collector_integrates_adapter_metrics_detected_agent_and_log_privacy_lock() {
+        let tmp = TempDir::new().unwrap();
+        let watch = tmp.path().join("watch");
+        let proj_dir = watch.join("adapter-proj");
+        let claude_root = tmp.path().join("claude-projects");
+        fs::create_dir_all(proj_dir.join(".git")).unwrap();
+
+        let session_dir = claude_root.join("session-match");
+        fs::create_dir_all(&session_dir).unwrap();
+        let proj_json = serde_json::to_string(&proj_dir.to_string_lossy().to_string()).unwrap();
+        let jsonl = format!(
+            r#"{{"type":"assistant","cwd":{proj_json},"timestamp":"2026-12-28T19:59:00+03:00","message":{{"model":"claude-sonnet-4","content":[{{"type":"tool_use","name":"Edit","input":{{"file_path":"/repo/src/lib.rs"}}}}]}}}}"#
+        );
+        fs::write(session_dir.join("s1.jsonl"), format!("{jsonl}\n")).unwrap();
+
+        let external_dirs = AdapterExternalDirs {
+            claude_projects_dir: Some(claude_root),
+            codex_sessions_dir: None,
+            vscode_global_storage_dir: None,
+        };
+
+        // 1. allow_remote_logs == true -> adapter fills detected_agent, agent_adapter, agent_metrics, and live_events
+        let mut cfg_on = base_config(vec![watch.clone()]);
+        cfg_on.antigravity_stats.roots = Vec::new();
+        cfg_on.security.allow_remote_logs = true;
+        let collector_on = make_collector(
+            cfg_on,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-28T20:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        )
+        .with_adapter_external_dirs(external_dirs.clone());
+
+        let overview = collector_on.list_overview();
+        assert_eq!(overview.len(), 1);
+        assert_eq!(overview[0].detected_agent.as_deref(), Some("Claude Code"));
+        assert_eq!(overview[0].agent_adapter.as_deref(), Some("claude_code"));
+        assert!(!overview[0].agent_metrics.is_empty());
+        assert!(overview[0].agent_metrics.len() <= MAX_AGENT_METRICS);
+        assert_eq!(overview[0].state, "ACTIVE");
+
+        let detail_on = collector_on.get_detail("adapter-proj").unwrap();
+        assert_eq!(detail_on.detected_agent.as_deref(), Some("Claude Code"));
+        assert_eq!(detail_on.agent_adapter.as_deref(), Some("claude_code"));
+        assert!(!detail_on.agent_metrics.is_empty());
+        assert_eq!(detail_on.live_events.len(), 1);
+        assert!(detail_on.live_events[0].text.contains("Edit"));
+        assert!(detail_on.live_events[0].text.contains("lib.rs"));
+
+        // 2. allow_remote_logs == false -> adapter recent_events MUST be empty in ProjectDetail
+        let mut cfg_off = base_config(vec![watch]);
+        cfg_off.antigravity_stats.roots = Vec::new();
+        cfg_off.security.allow_remote_logs = false;
+        let collector_off = make_collector(
+            cfg_off,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-28T20:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        )
+        .with_adapter_external_dirs(external_dirs);
+
+        let detail_off = collector_off.get_detail("adapter-proj").unwrap();
+        assert_eq!(detail_off.agent_adapter.as_deref(), Some("claude_code"));
+        assert!(!detail_off.agent_metrics.is_empty());
+        assert!(
+            detail_off.live_events.is_empty(),
+            "adapter events must be stripped when allow_remote_logs is false"
+        );
+    }
+
+    #[test]
+    fn project_overview_and_detail_serde_backward_compatibility() {
+        let legacy_overview_json = r#"{
+            "slug": "legacy-proj",
+            "name": "legacy-proj",
+            "tier": "git",
+            "state": "IDLE",
+            "branch": "main",
+            "dirty_count": 0,
+            "active_story": null,
+            "bmad_done": null,
+            "bmad_total": null,
+            "last_activity_at": null
+        }"#;
+        let parsed: ProjectOverviewItem = serde_json::from_str(legacy_overview_json).unwrap();
+        assert!(parsed.agent_adapter.is_none());
+        assert!(parsed.agent_metrics.is_empty());
+        let reserialized = serde_json::to_string(&parsed).unwrap();
+        assert!(!reserialized.contains("agent_adapter"));
+        assert!(!reserialized.contains("agent_metrics"));
     }
 }

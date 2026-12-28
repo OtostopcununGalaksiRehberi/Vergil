@@ -1,5 +1,6 @@
 //! Telemetry collectors for Vergil Desktop.
 
+pub mod adapters;
 pub mod deepseek_ledger;
 pub mod passive;
 pub mod progress;

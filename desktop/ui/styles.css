@@ -269,6 +269,7 @@ input {
   display: flex;
   align-items: center;
   gap: 10px;
+  max-width: 1120px;
   margin: 16px 28px 0;
   padding: 9px 12px;
   border-radius: var(--radius-md);
@@ -335,6 +336,8 @@ input {
 
 .tab-panel {
   min-width: 0;
+  width: 100%;
+  max-width: 1120px;
 }
 
 /* =========================================================================
@@ -503,6 +506,7 @@ input {
   grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
   gap: 28px;
   align-items: start;
+  max-width: 1120px;
 }
 
 .connect-left {
@@ -746,6 +750,7 @@ input {
   flex-direction: column;
   gap: 20px;
   min-width: 0;
+  max-width: 1120px;
 }
 
 .stats-head {
