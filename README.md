@@ -4,15 +4,15 @@
 
 # Vergil
 
-**Zero-friction passive monitor and remote controller for local AI coding agents, built with pure Tauri 2 + Rust and native Android Jetpack Compose.**
+**Zero-config P2P monitor and safe remote controller for local AI coding agents, built with pure Rust + Tauri 2, `iroh` QUIC P2P, and native Android Jetpack Compose.**
 
 **English** | [Türkçe](README.tr.md)
 
 [![GitHub Release](https://img.shields.io/github/v/release/OtostopcununGalaksiRehberi/Vergil?style=flat-square)](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Desktop: Tauri 2 + Rust](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust-orange?style=flat-square)](#desktop-desktopsrc-tauri)
-[![Android: Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square)](#android-android)
-[![Security: Tailscale Serve / Stealth 404](https://img.shields.io/badge/Security-Tailscale%20Serve%20%2F%20Stealth%20404-2ea44f?style=flat-square)](SECURITY.md)
+[![Android: Kotlin + Compose + UniFFI](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20UniFFI-3DDC84?style=flat-square)](#android-android)
+[![Transport: iroh QUIC P2P (Ed25519)](https://img.shields.io/badge/Transport-iroh%20QUIC%20P2P%20(Ed25519)-2ea44f?style=flat-square)](SECURITY.md)
 
 </div>
 
@@ -20,51 +20,51 @@
 
 ## Architecture
 
+Zero accounts, zero VPN setup, zero port forwarding, zero exposed HTTP ports. Desktop and Android authenticate each other directly with persistent **Ed25519** keys over end-to-end encrypted **`iroh` QUIC P2P** (`vergil/rpc/3`), using direct LAN/UDP hole-punching with automatic encrypted **n0 relay** fallback.
+
 ```mermaid
 flowchart LR
-    A["Local Projects / CLI Agents / DeepSeek & Antigravity"] --> B["Vergil Desktop (Tauri 2 + Rust, 127.0.0.1:8787)"]
-    B --> C["Tailscale Serve (Private) / Hardened Funnel"]
-    C --> D["Android App + 4x2 Widget"]
+    A["Local Projects & AI Agents<br/>(6 Built-in AgentAdapters + .vergil.yaml)"] --> B["Vergil Desktop<br/>(Tauri 2 + Rust + iroh P2P Node)"]
+    B <-->|"Mutually Authenticated Ed25519 QUIC<br/>Direct UDP / Encrypted n0 Relay"| C["Android App + 4x2 Glance Widget<br/>(Kotlin Compose + UniFFI Rust Core)"]
 ```
 
-## Key Features
+## Key Features (v3.0)
 
 | Area | Capabilities |
 | :--- | :--- |
-| **Pure Rust + Tauri 2 Desktop** | Single-binary desktop app (`vergil.exe`) with zero Python/Node runtime dependencies, system tray background mode, single-instance lock, optional startup on login, and a built-in local **Stats** tab. |
-| **3-Layer Passive Detection** | Automatically tracks project activity in priority order: (1) `.vergil/state.json` & Ralph runner metadata, (2) live CLI agent process matching (`agy`, `claude`, `codex`, `aider`, `opencode`, `goose`, `gemini`) while excluding IDEs, and (3) bounded 300s file modification activity (`ACTIVE`). |
-| **Universal Progress & Safe Control** | Unified progress detection (`sprint-status.yaml` BMAD → `.vergil/state.json` → `TASKS.md` / `TODO.md` / `PLAN.md`) paired with capability-driven remote **Start** (strict `project_runners` whitelist), **Graceful Stop** / **Cancel**, and double-confirmed **Force Stop**. |
-| **Quotas & Usage Telemetry** | Antigravity quota bars & local session statistics (`7d`, `30d`, `all`), plus DeepSeek API balance tracking with configurable `usage_ledger_paths` discovery. |
-| **Native Android Client & Widget** | Jetpack Compose app (`vergil.apk`) with 1-scan SVG QR pairing and a 4x2 Glance home screen widget for at-a-glance project states and quotas. |
+| **Pure Rust + Tauri 2 Desktop** | Single-binary desktop console (`vergil.exe`) with zero Python/Node runtime dependencies, native OS folder picker (`+ Klasör Seç`), left-rail navigation console, 3 tactile permission switches (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), system tray background mode, single-instance lock, optional startup on login, and a local **Stats** tab. |
+| **`AgentAdapter` Engine (6 Built-in Adapters)** | Passive zero-config detection across real AI coding agents in strict priority order: **`VergilYaml`** (`.vergil.yaml` / `.vergil/state.json`), **`Claude Code`** (`claude` CLI + bounded JSONL tail), **`Antigravity`** (`agy` CLI + session metadata), **`Codex`** (`codex` CLI + session JSONL), **`Cline / Roo Code`** (VS Code extension tasks), and **`Generic CLI`** (`aider`, `opencode`, `goose`, `gemini` + 300s file-activity fallback). |
+| **Zero-Config P2P QR Pairing & Revocation** | 2-minute single-use SVG QR pairing (`pair_token` verified in constant time) establishes mutual Ed25519 trust between Desktop and Android. Paired devices appear in the console and can be revoked in one click. |
+| **SHA-256 Approved `.vergil.yaml` Start & PID Stop** | Optional `.vergil.yaml` declarative metadata and `start_cmd` (`argv` arrays only, shell wrappers rejected, project-scoped `cwd`). Remote start stays fail-closed until the user approves the command's canonical **SHA-256** fingerprint on desktop. `stop_cmd` is unsupported/ignored; stopping uses OS PID + start-time verification. See **[AGENT_SETUP.md](AGENT_SETUP.md)** (or use the desktop's one-click **"Ajan Kurulum Promptunu Kopyala"** button). |
+| **Quotas & Usage Telemetry** | Antigravity quota bars and local session statistics (`7d`, `30d`, `all`), plus DeepSeek API balance tracking with configurable `usage_ledger_paths` discovery. |
+| **Native Android P2P Client & 4x2 Widget** | Pure P2P Jetpack Compose app (`vergil.apk`) powered by `vergil-mobile-ffi` (UniFFI + `iroh`), 1-scan QR pairing, and a 4x2 Glance home screen widget for at-a-glance project states and quotas. |
 
 ---
 
-## 5-Layer Security Design
+## Security Highlights
 
-Vergil is designed **private-first** and **fail-closed** (full details in [SECURITY.md](SECURITY.md)):
+Vergil v3.0 is **zero-exposure** and **fail-closed** by design (full specification in [SECURITY.md](SECURITY.md)):
 
-1. **Private-First Tailscale Access:** Defaults to **Tailscale Serve** (private tailnet only — never exposed to the public internet). **Hardened Tailscale Funnel** is available as an explicit opt-in alternative when you cannot run Tailscale on the phone.
-2. **Secret URL Path Prefix (`/v/<32-hex>`):** Automatically generated via OS CSPRNG on first save; every `/api/v1/*` route is nested beneath it and rotated alongside the Bearer token on regeneration.
-3. **Stealth `404` Mode (`server.stealth_mode: true`):** Unauthorized requests, locked-out clients, and invalid paths return an empty `404 Not Found` body with hardening headers (`nosniff`, `DENY`, `no-referrer`, `no-store`, `noindex, nofollow`) and zero public OpenAPI/Swagger routes.
-4. **Safe Port Range & Ownership Guard:** Only non-privileged ports (`1024–49151`) are accepted. Tailscale Serve/Funnel commands strictly verify that Vergil actively owns the target port and automatically migrate or disable stale rules on port changes.
-5. **Constant-Time Auth, Anti-Spoofing & Bounds:** Every endpoint (including `/api/v1/health`) requires a 256-bit Bearer token checked via `subtle` constant-time comparison, rightmost loopback-only `X-Forwarded-For` client IP extraction, a bounded per-IP failure lockout rate limiter, and a `16 KiB` request body cap.
+1. **Mutually Authenticated `iroh` QUIC P2P:** Every connection uses Ed25519 peer identities (`vergil/rpc/3` ALPN) with end-to-end TLS 1.3 encryption even when traversing n0 relays. No HTTP server or public port is opened.
+2. **120s Single-Use Pairing & Instant Drop:** Unauthorized peers are closed immediately (`401 UNAUTHORIZED`) before a single RPC byte is read. Pairing tokens live strictly in memory for 120 seconds, are checked via `subtle::ConstantTimeEq`, and are consumed on first use.
+3. **Bounded RPC Framing:** Length-prefixed frames enforce a strict `16 KiB` request cap and `2 MiB` response cap prior to buffer allocation.
+4. **SHA-256 & TOCTOU-Protected Command Execution:** `.vergil.yaml` `start_cmd` rejects shell wrappers (`sh -c`, `cmd /C`, `powershell -Command`), restricts `cwd` inside the project root, ignores `stop_cmd`, and requires desktop SHA-256 approval stored outside the repo (`approved_commands.json`).
+5. **Privacy Lock & Zero Secrets in Logs:** Disabling `security.allow_remote_logs` strips live event previews before serialization. Private keys, pairing tokens, and API keys are never written to `~/.vergil/server.log`.
 
 ---
 
 ## Quick Start (Prebuilt Releases)
 
-No source checkout, runtime installation, or compilation is required.
+No accounts, no third-party VPN apps, no port forwarding, and no code compilation required.
 
 ### 1. Windows Desktop (`vergil.exe`)
 
 1. Download the latest **`vergil.exe`** from [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) and place it in a permanent folder (e.g. `C:\Tools\Vergil\`).
-2. Launch **`vergil.exe`**. On first run, the dark-themed setup window opens automatically:
-   - **Step 1 (`Setup & QR`):** Add your watched project folders and click **Quick Save** (automatically generates a 256-bit Bearer token and `/v/<32-hex>` secret path prefix).
-   - **Step 2 (`Tailscale & Access Mode`):** Check Tailscale status and choose an access mode:
-     - **Private Tailnet (`tailscale serve`) — Recommended Default:** Accessible only from your own Tailscale devices over HTTPS.
-     - **Hardened Funnel (`tailscale funnel`) — Optional Alternative:** Public HTTPS behind the secret path prefix, Bearer token, rate limiter, and Stealth `404`.
-   - **Step 3 (`Phone Pairing QR Code`):** Scan the inline SVG QR code from the Android app (URL format: `https://your-pc.tailXXXX.ts.net/v/<32-hex>`).
-3. Closing the window minimizes Vergil to the **system tray** while keeping the local server running. Use the **Settings** tab for autostart and the top bar to open `~/.vergil/server.log`.
+2. Launch **`vergil.exe`**. The P2P node starts automatically in the background:
+   - Click **`+ Klasör Seç`** to add your project folder(s).
+   - Click **`Eşleştirme QR'ı Üret (2 dk)`** in the right focus panel to generate a single-use pairing QR code.
+   - *(Optional)* Click **`Ajan Kurulum Promptunu Kopyala`** or point any AI coding agent to [`AGENT_SETUP.md`](AGENT_SETUP.md) to add custom `.vergil.yaml` cards or approved `start_cmd` definitions.
+3. Closing the window minimizes Vergil to the **system tray** while keeping the P2P node active. Use the **Ayarlar** tab to manage remote permissions, `.vergil.yaml` SHA-256 command approvals, DeepSeek thresholds, and Windows autostart.
 
 #### Windows SmartScreen Note
 
@@ -82,9 +82,8 @@ Get-FileHash .\vergil.exe -Algorithm SHA256
 ### 2. Android App (`vergil.apk`) & 4x2 Widget
 
 1. Install **`vergil.apk`** from [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest).
-2. If using **Private Tailnet (`tailscale serve`)**, ensure the Tailscale app is connected to the same tailnet on your phone (not needed for Hardened Funnel).
-3. Open Vergil → **Settings → Scan QR** (or **Pair with QR** on first launch) and scan the desktop QR code.
-4. Long-press your home screen → **Widgets → Vergil (4x2)** to add the live dashboard widget.
+2. Open Vergil → tap **Pair with QR** (or **Settings → Scan QR**) and scan the 2-minute QR code shown on your desktop.
+3. Long-press your home screen → **Widgets → Vergil (4x2)** to add the live P2P dashboard widget.
 
 #### Android Battery Optimization Note
 
@@ -95,21 +94,9 @@ For reliable background widget updates, exempt Vergil from aggressive battery re
 
 ---
 
-## Optional Safe Remote Start (`project_runners`)
+## Optional Agent Integration (`.vergil.yaml`)
 
-Remote project launching is **disabled by default** (`security.allow_remote_start: false`). To allow launching specific projects from your phone, add strictly whitelisted argv arrays (executed directly with `shell=False` — raw shell strings are rejected) to `~/.vergil/config.yaml`:
-
-```yaml
-security:
-  allow_remote_start: true
-
-project_runners:
-  demo-app:
-    command: ["powershell", "-NoProfile", "-File", "./scripts/run.ps1"]
-    cwd: null
-```
-
-When `cwd` is `null`, the command runs inside the project's root directory. See [`config.example.yaml`](config.example.yaml) for all configuration options, including `deepseek.usage_ledger_paths`.
+Zero-config passive monitoring works out of the box. For custom project metrics or desktop-approved remote `start_cmd` execution, see the machine-readable specification in **[`AGENT_SETUP.md`](AGENT_SETUP.md)** and configuration options in **[`config.example.yaml`](config.example.yaml)**.
 
 ---
 
@@ -117,30 +104,33 @@ When `cwd` is `null`, the command runs inside the project's root directory. See 
 
 ### Desktop (`desktop/src-tauri/`)
 
-Requirements: **Rust (stable)**, **Cargo**, Tauri 2 system prerequisites, and **Node.js** (for UI syntax validation).
+Requirements: **Rust (stable)**, **Cargo**, Tauri 2 OS prerequisites, and **Node.js** (for UI syntax validation).
 
 ```powershell
 # UI syntax check
 node --check desktop/ui/app.js
 
-# Rust tests, Clippy lints, and release binary
-cd desktop/src-tauri
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo build --release
+# Workspace tests, Clippy lints, and desktop release binary
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release -p vergil-desktop
 ```
 
-Output binary: `desktop/src-tauri/target/release/vergil.exe`.
+Output binary: `target/release/vergil.exe`.
 
 > **Configuration Resolution Order:** Explicit path → `VERGIL_CONFIG` env var → `./config.yaml` (if present in working directory) → `~/.vergil/config.yaml`.
 
-### Android (`android/`)
+### Android (`android/`) & Mobile FFI (`crates/vergil-mobile-ffi/`)
 
-Requirements: **JDK 17** and **Android SDK** (`compileSdk = 35`).
+Requirements: **JDK 17**, **Android SDK** (`compileSdk = 35`), **Android NDK**, and **`cargo-ndk`** (`aarch64-linux-android` Rust target).
 
 ```powershell
+# Build Rust UniFFI P2P library for arm64-v8a
+cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p vergil-mobile-ffi
+
+# Run Android unit tests and assemble APK
 cd android
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
 Optional release signing environment variables: `VERGIL_KEYSTORE_PATH`, `VERGIL_KEYSTORE_PASSWORD`, `VERGIL_KEY_ALIAS`, `VERGIL_KEY_PASSWORD`.
@@ -149,7 +139,8 @@ Optional release signing environment variables: `VERGIL_KEYSTORE_PATH`, `VERGIL_
 
 ## Documentation & Community
 
-- **API Contract:** [docs/api-v1.md](docs/api-v1.md)
+- **Agent Setup Spec:** [AGENT_SETUP.md](AGENT_SETUP.md)
+- **Example Config:** [config.example.yaml](config.example.yaml)
 - **Security Policy:** [SECURITY.md](SECURITY.md)
 - **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **License:** [MIT License](LICENSE)

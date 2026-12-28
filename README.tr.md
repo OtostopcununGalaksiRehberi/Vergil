@@ -4,15 +4,15 @@
 
 # Vergil
 
-**Saf Tauri 2 + Rust ve yerel Android Jetpack Compose ile geliştirilmiş, sıfır sürtünmeli yerel AI kodlama ajanı izleyici ve uzaktan kontrol aracı.**
+**Saf Rust + Tauri 2, `iroh` QUIC P2P ve yerel Android Jetpack Compose ile geliştirilmiş, sıfır kurulumlu yerel AI kodlama ajanı izleyici ve güvenli uzaktan kontrol aracı.**
 
 [English](README.md) | **Türkçe**
 
 [![GitHub Release](https://img.shields.io/github/v/release/OtostopcununGalaksiRehberi/Vergil?style=flat-square)](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Desktop: Tauri 2 + Rust](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust-orange?style=flat-square)](#masaüstü-desktopsrc-tauri)
-[![Android: Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square)](#android-android)
-[![Security: Tailscale Serve / Stealth 404](https://img.shields.io/badge/Security-Tailscale%20Serve%20%2F%20Stealth%20404-2ea44f?style=flat-square)](SECURITY.md)
+[![Android: Kotlin + Compose + UniFFI](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose%20%2B%20UniFFI-3DDC84?style=flat-square)](#android-android-ve-mobil-ffi-cratesvergil-mobile-ffi)
+[![Transport: iroh QUIC P2P (Ed25519)](https://img.shields.io/badge/Transport-iroh%20QUIC%20P2P%20(Ed25519)-2ea44f?style=flat-square)](SECURITY.md)
 
 </div>
 
@@ -20,51 +20,51 @@
 
 ## Mimari Akış
 
+Sıfır hesap, sıfır harici VPN/ağ aracı, sıfır port yönlendirme ve sıfır açık HTTP portu. Masaüstü ve Android, kalıcı **Ed25519** anahtarlarıyla uçtan uca şifreli **`iroh` QUIC P2P** (`vergil/rpc/3`) üzerinden doğrudan haberleşir; yerel ağ/UDP delme mümkün olmadığında otomatik olarak şifreli **n0 röle** köprüsünü kullanır.
+
 ```mermaid
 flowchart LR
-    A["Yerel Projeler / CLI Ajanları / DeepSeek & Antigravity"] --> B["Vergil Masaüstü (Tauri 2 + Rust, 127.0.0.1:8787)"]
-    B --> C["Tailscale Serve (Özel Ağ) / Sertleştirilmiş Funnel"]
-    C --> D["Android Uygulaması + 4x2 Widget"]
+    A["Yerel Projeler & AI Ajanları<br/>(6 Yerleşik AgentAdapter + .vergil.yaml)"] --> B["Vergil Masaüstü<br/>(Tauri 2 + Rust + iroh P2P Düğümü)"]
+    B <-->|"Çift Yönlü Ed25519 QUIC<br/>Doğrudan UDP / Şifreli n0 Röle"| C["Android Uygulaması + 4x2 Glance Widget<br/>(Kotlin Compose + UniFFI Rust Çekirdeği)"]
 ```
 
-## Temel Özellikler
+## Temel Özellikler (v3.0)
 
 | Alan | Yetenekler |
 | :--- | :--- |
-| **Saf Rust + Tauri 2 Masaüstü** | Python veya Node.js çalışma zamanı gerektirmeyen tek dosya yürütülebilir uygulama (`vergil.exe`), sistem tepsisinde arka plan çalışması, tek-örnek kilidi, isteğe bağlı oturum açılışında başlatma ve yerel **İstatistikler (`Stats`)** sekmesi. |
-| **3 Katmanlı Pasif Algılama** | Proje durumunu öncelik sırasıyla otomatik algılar: (1) `.vergil/state.json` ve Ralph çalıştırıcı verisi, (2) IDE'leri hariç tutarak canlı CLI ajan süreç eşleşmesi (`agy`, `claude`, `codex`, `aider`, `opencode`, `goose`, `gemini`) ve (3) 300 saniye pencereli dosya hareketi (`ACTIVE`). |
-| **Evrensel İlerleme & Güvenli Kontrol** | Tüm projelerde ortak ilerleme takibi (`sprint-status.yaml` BMAD → `.vergil/state.json` → `TASKS.md` / `TODO.md` / `PLAN.md`) ile yetenek tabanlı güvenli **Başlat** (sıkı `project_runners` beyaz listesi), **Hikâye Bitince Durdur** / **İptal** ve çift onaylı **Anında Durdur**. |
+| **Saf Rust + Tauri 2 Masaüstü** | Python veya Node.js gerektirmeyen tek dosya yürütülebilir konsol (`vergil.exe`), yerel klasör seçici (`+ Klasör Seç`), sol raylı gezinme konsolu, 3 dokunsal izin anahtarı (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), sistem tepsisinde arka plan çalışması, tek-örnek kilidi, oturum açılışında başlatma ve yerel **İstatistikler** sekmesi. |
+| **`AgentAdapter` Motoru (6 Yerleşik Adaptör)** | Gerçek AI kodlama ajanlarını sıfır kurulumla öncelik sırasına göre pasif algılar: **`VergilYaml`** (`.vergil.yaml` / `.vergil/state.json`), **`Claude Code`** (`claude` CLI + sınırlı JSONL kuyruğu), **`Antigravity`** (`agy` CLI + oturum verileri), **`Codex`** (`codex` CLI + oturum JSONL), **`Cline / Roo Code`** (VS Code eklenti görevleri) ve **`Generic CLI`** (`aider`, `opencode`, `goose`, `gemini` + 300 sn dosya etkinliği). |
+| **2 dk Tek Kullanımlık QR Eşleştirme & İptal** | Sabit zamanlı doğrulanan 2 dakikalık tek kullanımlık SVG QR kodu ile Masaüstü ve Android arasında çift yönlü Ed25519 güveni kurulur. Eşli cihazlar konsoldan tek tıkla iptal (`Yetkiyi Kaldır`) edilebilir. |
+| **SHA-256 Masaüstü Onaylı `.vergil.yaml` & PID Durdurma** | İsteğe bağlı `.vergil.yaml` ile özel kart metrikleri ve `start_cmd` (`argv` dizisi zorunlu, kabuk sarıcıları yasak, proje içi `cwd`). Uzaktan başlatma, kullanıcı masaüstünde komutun **SHA-256** parmak izini onaylamadan asla çalışmaz. `stop_cmd` desteklenmez/yoksayılır; durdurma yalnızca OS PID + başlangıç zamanı doğrulamasıyla yapılır. Ayrıntılar için **[AGENT_SETUP.md](AGENT_SETUP.md)** (veya masaüstündeki tek tıkla **"Ajan Kurulum Promptunu Kopyala"** butonu). |
 | **Kota & Kullanım Telemetrisi** | Antigravity kota çubukları ve yerel oturum istatistikleri (`7g`, `30g`, `tümü`), ayrıca yapılandırılabilir `usage_ledger_paths` taramasıyla DeepSeek API bakiye ve maliyet takibi. |
-| **Yerel Android İstemci & Widget** | Tek taramalı dahili SVG QR eşleştirme ve telefon ana ekranından tek bakışta proje/kota özeti sunan 4x2 Glance widget içeren Jetpack Compose uygulaması (`vergil.apk`). |
+| **Android Saf P2P İstemci & 4x2 Widget** | `vergil-mobile-ffi` (UniFFI + `iroh`) destekli saf P2P Jetpack Compose uygulaması (`vergil.apk`), tek taramalı QR eşleştirme ve telefon ana ekranından tek bakışta proje/kota özeti sunan 4x2 Glance widget. |
 
 ---
 
-## 5 Katmanlı Güvenlik Özeti
+## Güvenlik Özeti
 
-Vergil **özel ağ öncelikli** ve **fail-closed** mimariyle tasarlanmıştır (ayrıntılar için [SECURITY.md](SECURITY.md)):
+Vergil v3.0 **sıfır port maruziyeti** ve **fail-closed** ilkeleriyle tasarlanmıştır (tam şartname için [SECURITY.md](SECURITY.md)):
 
-1. **Özel Ağ Öncelikli Tailscale Erişimi:** Varsayılan önerilen mod **Tailscale Serve**'dir (yalnızca kendi özel tailnet cihazlarınız erişebilir; internete açılmaz). Telefonda Tailscale kullanılamayan durumlar için açık onaylı **Sertleştirilmiş Funnel** opsiyonel alternatif olarak sunulur.
-2. **Gizli URL Yol Öneki (`/v/<32-hex>`):** İlk kayıtta işletim sistemi CSPRNG ile otomatik üretilir; tüm `/api/v1/*` uç noktaları bu önekin altına yuvalanır ve token yenilendiğinde birlikte döndürülür.
-3. **Gizli Mod — Stealth `404` (`server.stealth_mode: true`):** Yetkisiz istekler, hız sınırına takılan istemciler ve geçersiz yollar boş `404 Not Found` yanıtı ve sertleştirme başlıkları (`nosniff`, `DENY`, `no-referrer`, `no-store`, `noindex, nofollow`) döner; herkese açık OpenAPI/Swagger ucu yoktur.
-4. **Güvenli Port Aralığı & Sahiplik Kilidi:** Yalnızca ayrıcalıksız portlara (`1024–49151`) izin verilir. Tailscale Serve/Funnel komutları yalnızca Vergil sunucusunun aktif olarak dinlediği portu kabul eder ve port değişiminde eski yönlendirmeyi otomatik taşır veya kapatır.
-5. **Sabit Zamanlı Doğrulama, Anti-Spoofing & Sınırlar:** `/api/v1/health` dahil tüm uç noktalar `subtle` sabit zamanlı doğrulamalı 256-bit Bearer token, loopback arkasında yalnızca en sağdaki `X-Forwarded-For` değerinden istemci IP çıkarımı, sınırlı bellekli IP kilitleme (rate limiter) ve `16 KiB` istek gövdesi sınırı ile korunur.
+1. **Çift Yönlü Ed25519 `iroh` QUIC P2P:** Tüm trafik `vergil/rpc/3` ALPN üzerinde uçtan uca şifrelidir; n0 röleleri düz metin veriyi göremez ve hiçbir HTTP/TCP portu açılmaz.
+2. **120 sn Tek Kullanımlık Eşleştirme & Anında Düşürme:** Yetkisiz peer bağlantıları tek bayt RPC okunmadan `401 UNAUTHORIZED` koduyla anında kapatılır. Eşleştirme jetonu yalnızca bellekte 120 saniye yaşar, `subtle::ConstantTimeEq` ile doğrulanır ve ilk kullanımda tüketilir.
+3. **Sınırlı Çerçeveleme:** Bellek tahsisinden önce sıkı `16 KiB` istek ve `2 MiB` yanıt çerçeve limitleri uygulanır.
+4. **SHA-256 & TOCTOU Korumalı Komut Onayı:** `.vergil.yaml` `start_cmd` yalnızca `argv` dizilerini kabul eder (`sh -c`, `cmd /C`, `powershell -Command` reddedilir), `cwd` proje köküne kilitlenir, `stop_cmd` yoksayılır ve onaylar depo dışında (`approved_commands.json`) saklanır.
+5. **Gizlilik Kilidi & Loglarda Sıfır Gizli Veri:** `security.allow_remote_logs` kapatıldığında uzak canlı olay/log önizlemeleri temizlenir; özel anahtarlar, eşleştirme jetonları ve API anahtarları `~/.vergil/server.log` dosyasına asla yazılmaz.
 
 ---
 
 ## Hızlı Kurulum (Hazır Sürümler — Kod Derleme Yok)
 
-Kaynak kod klonlamanıza, çalışma zamanı kurmanıza veya derleme yapmanıza gerek yoktur.
+Hesap oluşturmanıza, harici VPN uygulaması kurmanıza, port yönlendirmenize veya kaynak kod derlemenize gerek yoktur.
 
-### 1. Windows PC Kurulumu (`vergil.exe`)
+### 1. Windows Masaüstü (`vergil.exe`)
 
 1. [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirip kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
-2. **`vergil.exe`** dosyasına çift tıklayın. İlk açılışta koyu tema kurulum penceresi açılır:
-   - **Adım 1 (`Kurulum & QR`):** İzlenen proje klasörlerini ekleyip **Hızlı Kaydet**'e basın (256-bit Bearer token ve `/v/<32-hex>` gizli yol öneki otomatik üretilir).
-   - **Adım 2 (`Tailscale & Erişim Modu`):** Tailscale durumunu kontrol edip erişim modunu seçin:
-     - **Özel Ağ Modu (`tailscale serve`) — Önerilen Varsayılan:** Sunucu internete açılmaz; yalnızca kendi tailnet cihazlarınızdan HTTPS üzerinden erişilir.
-     - **Sertleştirilmiş Funnel (`tailscale funnel`) — Opsiyonel Alternatif:** Telefonda Tailscale olmadan erişim gerektiğinde gizli yol öneki, Bearer token, hız sınırı ve Stealth `404` korumasıyla internetten HTTPS erişimi sağlar.
-   - **Adım 3 (`Telefon Eşleştirme QR Kodu`):** Dahili SVG QR kodunu Android uygulamasından okutun (adres biçimi: `https://your-pc.tailXXXX.ts.net/v/<32-hex>`).
-3. Pencereyi kapattığınızda Vergil **sistem tepsisinde** arka planda çalışmaya devam eder. Otomatik başlatma için **Ayarlar** sekmesini, `~/.vergil/server.log` için üst çubuktaki log düğmesini kullanabilirsiniz.
+2. **`vergil.exe`** dosyasını açın. P2P düğümü otomatik olarak başlar:
+   - **`+ Klasör Seç`** butonuyla izlenecek proje klasörlerinizi ekleyin.
+   - Sağ odak panelindeki **`Eşleştirme QR'ı Üret (2 dk)`** butonuna basıp tek kullanımlık QR kodu üretin.
+   - *(Opsiyonel)* Projeye özel kart metrikleri veya onaylı `start_cmd` eklemek için **`Ajan Kurulum Promptunu Kopyala`** butonunu kullanın veya AI ajanınıza [`AGENT_SETUP.md`](AGENT_SETUP.md) dosyasını gösterin.
+3. Pencereyi kapattığınızda Vergil **sistem tepsisinde** arka planda P2P bağlantısını canlı tutar. Uzaktan izinler, `.vergil.yaml` SHA-256 komut onayları, DeepSeek eşikleri ve Windows başlangıç ayarı için **Ayarlar** sekmesini kullanın.
 
 #### Windows SmartScreen Notu
 
@@ -82,9 +82,8 @@ Get-FileHash .\vergil.exe -Algorithm SHA256
 ### 2. Android Uygulaması (`vergil.apk`) & 4x2 Widget
 
 1. [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından **`vergil.apk`** dosyasını telefonunuza kurun.
-2. **Özel Ağ Modu (`tailscale serve`)** kullanıyorsanız telefonunuzdaki Tailscale uygulamasının aynı tailnet oturumuna bağlı olduğundan emin olun (Sertleştirilmiş Funnel modunda telefonda Tailscale gerekmez).
-3. Vergil'i açın → **Ayarlar → QR Tara** (veya ilk açılışta **QR ile Eşleştir**) ile masaüstündeki QR kodu okutun.
-4. Ana ekranda boş bir alana uzun basıp **Widget'lar → Vergil (4x2)** bileşenini ekleyin.
+2. Vergil'i açın → **QR ile Eşleştir** (veya **Ayarlar → QR Tara**) ile masaüstündeki 2 dakikalık QR kodu okutun.
+3. Ana ekranda boş bir alana uzun basıp **Widget'lar → Vergil (4x2)** bileşenini ekleyin.
 
 #### Android Pil Kısıtlaması Notu
 
@@ -95,21 +94,9 @@ Widget'ın arka planda kesintisiz güncellenmesi için Vergil'e pil kısıtlamas
 
 ---
 
-## İsteğe Bağlı Güvenli Uzaktan Başlatma (`project_runners`)
+## İsteğe Bağlı Ajan Entegrasyonu (`.vergil.yaml`)
 
-Uzaktan proje başlatma güvenlik gereği **varsayılan olarak kapalıdır** (`security.allow_remote_start: false`). Yalnızca izin verdiğiniz projeleri telefondan başlatmak için `~/.vergil/config.yaml` dosyanıza sıkı beyaz listeli argüman dizileri ekleyin (kabuk yorumlayıcısı olmadan `shell=False` ile çalıştırılır; ham kabuk dizeleri reddedilir):
-
-```yaml
-security:
-  allow_remote_start: true
-
-project_runners:
-  demo-app:
-    command: ["powershell", "-NoProfile", "-File", "./scripts/run.ps1"]
-    cwd: null
-```
-
-`cwd: null` bırakıldığında komut ilgili projenin kök dizininde çalışır. `deepseek.usage_ledger_paths` dahil tüm ayar örnekleri için [`config.example.yaml`](config.example.yaml) dosyasına bakabilirsiniz.
+Sıfır kurulumlu pasif izleme ek ayar olmadan çalışır. Özel proje metrikleri veya masaüstü SHA-256 onaylı uzaktan `start_cmd` tanımlamak için makine-dostu **[`AGENT_SETUP.md`](AGENT_SETUP.md)** rehberine ve tüm yerel ayarlar için **[`config.example.yaml`](config.example.yaml)** dosyasına bakabilirsiniz.
 
 ---
 
@@ -123,24 +110,27 @@ Gereksinimler: **Rust (stable)**, **Cargo**, Tauri 2 sistem önkoşulları ve ar
 # Arayüz sözdizimi kontrolü
 node --check desktop/ui/app.js
 
-# Rust testleri, Clippy denetimi ve release derlemesi
-cd desktop/src-tauri
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo build --release
+# Workspace testleri, Clippy denetimi ve masaüstü release derlemesi
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release -p vergil-desktop
 ```
 
-Çıktı dosyası: `desktop/src-tauri/target/release/vergil.exe`.
+Çıktı dosyası: `target/release/vergil.exe`.
 
 > **Yapılandırma Öncelik Sırası:** Açık yol → `VERGIL_CONFIG` ortam değişkeni → `./config.yaml` (çalışma dizininde varsa) → `~/.vergil/config.yaml`.
 
-### Android (`android/`)
+### Android (`android/`) ve Mobil FFI (`crates/vergil-mobile-ffi/`)
 
-Gereksinimler: **JDK 17** ve **Android SDK** (`compileSdk = 35`).
+Gereksinimler: **JDK 17**, **Android SDK** (`compileSdk = 35`), **Android NDK** ve **`cargo-ndk`** (`aarch64-linux-android` Rust hedefi).
 
 ```powershell
+# arm64-v8a için Rust UniFFI P2P kütüphanesini derle
+cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build --release -p vergil-mobile-ffi
+
+# Android birim testleri ve APK derlemesi
 cd android
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
 Opsiyonel release imzalama ortam değişkenleri: `VERGIL_KEYSTORE_PATH`, `VERGIL_KEYSTORE_PASSWORD`, `VERGIL_KEY_ALIAS`, `VERGIL_KEY_PASSWORD`.
@@ -149,7 +139,8 @@ Opsiyonel release imzalama ortam değişkenleri: `VERGIL_KEYSTORE_PATH`, `VERGIL
 
 ## Dokümantasyon ve Topluluk
 
-- **API Sözleşmesi:** [docs/api-v1.md](docs/api-v1.md)
+- **Ajan Kurulum Şartnamesi:** [AGENT_SETUP.md](AGENT_SETUP.md)
+- **Örnek Yapılandırma:** [config.example.yaml](config.example.yaml)
 - **Güvenlik Politikası:** [SECURITY.md](SECURITY.md)
 - **Katkı Rehberi:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Lisans:** [MIT Lisansı](LICENSE)

@@ -1,37 +1,38 @@
-﻿server:
-  host: "127.0.0.1"
-  # Güvenli port aralığı: 1024–49151 (ayrıcalıklı ve geçici portlar engellenir)
-  port: 8787
-  public_url: "https://your-pc.tailXXXX.ts.net"
-  # Boş bırakılırsa ilk kayıtta otomatik /v/<32-hex> gizli yol öneki üretilir
-  path_prefix: ""
-  # true iken yetkisiz istekler, hatalı token'lar ve yanlış yollar boş 404 döner
-  stealth_mode: true
-  auth_token: "REPLACE_WITH_VERGIL_INIT"
-  allow_remote_stop: true
-  rate_limit:
-    max_auth_failures: 5
-    lockout_seconds: 900
+﻿# Vergil v3.0 Configuration Example
+# Copy to ~/.vergil/config.yaml (or ./config.yaml) and customize as needed.
+# Network transport is zero-config iroh QUIC P2P (identity stored in ~/.vergil/p2p_state.json).
 
 security:
+  # Allow streaming project live event / log previews to paired mobile devices
+  allow_remote_logs: true
+  # Allow stopping active agent processes remotely (verified via OS PID + start time)
+  allow_remote_stop: true
+  # Disabled by default (fail-closed). Even when true, `.vergil.yaml` start_cmd
+  # requires explicit SHA-256 approval in Vergil Desktop before running.
   allow_remote_start: false
 
+# Optional local allowlist of project start commands (strict argv arrays, never shell strings).
+# You can also define `start_cmd` inside a project's `.vergil.yaml` and approve its SHA-256
+# fingerprint from Vergil Desktop (Settings -> Proje Komut Onayları).
 project_runners: {}
-# Example (disabled by default; strictly whitelisted command lists only):
+# Example:
 # project_runners:
-#   my-project:
+#   demo-app:
 #     command: ["powershell", "-NoProfile", "-File", "./scripts/run.ps1"]
 #     cwd: null
 
+# Directories scanned for project workspaces (can also be managed via the Desktop folder picker)
 watch_roots:
-  - "C:/Users/you/Projects"
+  - "C:/Users/dev/Projects"
 
+# Directory names skipped during workspace discovery and activity scans
 ignore_dirs:
   - ".git"
   - "node_modules"
   - ".venv"
   - "_archive"
 
+# Optional telemetry and metadata collectors
 modules:
   git: true
   bmad: true
@@ -47,11 +48,11 @@ antigravity_stats:
   cache_file: "~/.vergil/stats-cache.json"
 
 deepseek:
+  # Environment variable holding your DeepSeek API key (never write raw keys here)
   api_key_env: "DEEPSEEK_API_KEY"
   usage_ledger_file: "~/.vergil/usage-ledger.jsonl"
-  # Opsiyonel: Varsayılan kayıt dosyasına ek olarak taranacak tekil .jsonl dosyaları
-  # veya 3 seviye derinliğe kadar DeepSeek .jsonl kayıtları içeren klasörler
-  # (ör. "C:/path/to/logs" veya "~/.tool/ledger.jsonl").
+  # Optional: extra single .jsonl files or folders (scanned up to depth 3) containing DeepSeek ledgers
+  # Example: ["C:/path/to/logs", "~/.tool/ledger.jsonl"]
   usage_ledger_paths: []
   daily_baseline_file: "~/.vergil/deepseek-daily.json"
   warn_balance_usd: 1.50

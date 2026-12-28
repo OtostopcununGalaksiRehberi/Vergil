@@ -460,7 +460,7 @@ pub fn parse_config_value(
     };
 
     // Legacy v2 `server:` compatibility: read `server.allow_remote_stop` as a fallback
-    // for `security.allow_remote_stop` and silently ignore all legacy HTTP/Tailscale keys.
+    // for `security.allow_remote_stop` and silently ignore all legacy HTTP keys.
     let legacy_allow_remote_stop = match mapping_get(root, "server") {
         Some(Value::Mapping(raw_server)) => match mapping_get(raw_server, "allow_remote_stop") {
             Some(v) => Some(require_bool(v, "server.allow_remote_stop")?),
@@ -1032,7 +1032,7 @@ modules:
         assert!(parsed.security.allow_remote_start);
         assert!(!parsed.modules.bmad);
 
-        // Serializing the loaded config must not emit any legacy HTTP/Tailscale keys.
+        // Serializing the loaded config must not emit any legacy HTTP keys.
         let yaml_out = config_to_yaml(&parsed).expect("serialize cleaned config");
         assert!(yaml_out.contains("allow_remote_stop: false"));
         assert!(yaml_out.contains("allow_remote_start: true"));

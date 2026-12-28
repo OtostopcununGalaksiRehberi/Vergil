@@ -409,6 +409,17 @@ input {
   font-size: 12px;
 }
 
+.empty-state-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.empty-inline-action {
+  display: flex;
+  align-items: center;
+}
+
 /* =========================================================================
    BUTTONS — CALM 1px OUTLINED TACTILE CONTROLS
    ========================================================================= */

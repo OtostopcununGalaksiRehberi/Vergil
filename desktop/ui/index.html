@@ -166,9 +166,21 @@
                     </button>
                   </div>
 
-                  <p id="quick-roots-empty" class="empty-line hidden">
-                    Henüz izlenen klasör yok. İzlenecek proje dizinini seçmek için <strong>+ Klasör Seç</strong> butonunu kullanın.
-                  </p>
+                  <div id="quick-roots-empty" class="empty-state-block hidden">
+                    <p class="empty-line">
+                      Henüz izlenen klasör yok. İzlenecek proje dizinini seçmek için <strong>+ Klasör Seç</strong> butonunu kullanın.
+                    </p>
+                    <div class="empty-inline-action">
+                      <button
+                        type="button"
+                        id="btn-copy-agent-prompt-main"
+                        class="btn btn-outline btn-sm"
+                        data-copy-agent-prompt
+                      >
+                        Ajan Kurulum Promptunu Kopyala
+                      </button>
+                    </div>
+                  </div>
 
                   <ul id="quick-roots-list" class="flat-list" aria-label="İzlenen proje klasörleri"></ul>
                 </section>
@@ -392,9 +404,21 @@
                   </button>
                 </div>
 
-                <p id="cmd-approvals-empty" class="empty-line">
-                  İzlenen klasörlerde <code>.vergil.yaml</code> <code>start_cmd</code> tanımlı proje bulunmadı.
-                </p>
+                <div id="cmd-approvals-empty" class="empty-state-block">
+                  <p class="empty-line">
+                    İzlenen klasörlerde <code>.vergil.yaml</code> <code>start_cmd</code> tanımlı proje bulunmadı.
+                  </p>
+                  <div class="empty-inline-action">
+                    <button
+                      type="button"
+                      id="btn-copy-agent-prompt-settings"
+                      class="btn btn-outline btn-sm"
+                      data-copy-agent-prompt
+                    >
+                      Ajan Kurulum Promptunu Kopyala
+                    </button>
+                  </div>
+                </div>
 
                 <ul
                   id="cmd-approvals-list"

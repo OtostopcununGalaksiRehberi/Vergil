@@ -17,6 +17,18 @@
 
   const VALID_STATS_RANGES = new Set(["7d", "30d", "all"]);
   const DEFAULT_QR_TTL_SECS = 120;
+  const AGENT_PROMPT_BUTTON_LABEL = "Ajan Kurulum Promptunu Kopyala";
+  const AGENT_SETUP_PROMPT = [
+    "Create a concise .vergil.yaml file in this project root for Vergil v3 monitoring (optional; passive detection already works).",
+    "",
+    "Schema & security rules:",
+    "- Optional fields: agent, task, status (RUNNING | STOPPING | QUOTA_WAIT | BLOCKED | ACTIVE | IDLE).",
+    "- Optional metrics: up to 4 short items with { key, label, value, tone } where tone is ok | warn | danger | accent | muted.",
+    "- Optional start_cmd: MUST be an argv string array (e.g. [\"cargo\", \"test\"]) with optional project-relative cwd inside the project root. Never use a shell string or wrapper (sh -c, cmd /C, powershell -Command).",
+    "- Never add stop_cmd (ignored by Vergil; stopping uses OS PID verification only).",
+    "- Do not include secrets, tokens, or personal paths, and keep .vergil.yaml under 64 KiB.",
+    "- Note: start_cmd will only run after I approve its SHA-256 fingerprint in Vergil Desktop (Settings -> Proje Komut Onaylari).",
+  ].join("\n");
 
   const state = {
     activeTab: "setup",
@@ -669,6 +681,16 @@
       flashButtonLabel(els.btnCopyNodeId, "Kopyalandı", "Kopyala");
     } else {
       showToast("Node ID panoya kopyalanamadı.", "error");
+    }
+  }
+
+  async function handleCopyAgentSetupPrompt(button) {
+    const copied = await copyTextToClipboard(AGENT_SETUP_PROMPT);
+    if (copied) {
+      flashButtonLabel(button, "Kopyalandı", AGENT_PROMPT_BUTTON_LABEL);
+      showToast("Ajan kurulum promptu panoya kopyalandı.", "success");
+    } else {
+      showToast("Ajan kurulum promptu panoya kopyalanamadı.", "error");
     }
   }
 
@@ -1492,6 +1514,9 @@
     els.quickRootsEmpty = document.getElementById("quick-roots-empty");
     els.quickRootsList = document.getElementById("quick-roots-list");
     els.btnPickFolderMain = document.getElementById("btn-pick-folder-main");
+    els.copyAgentPromptButtons = Array.from(
+      document.querySelectorAll("[data-copy-agent-prompt]")
+    );
 
     els.p2pPeersCount = document.getElementById("p2p-peers-count");
     els.p2pPeersEmpty = document.getElementById("p2p-peers-empty");
@@ -1618,6 +1643,11 @@
     });
     els.btnCopyNodeId.addEventListener("click", handleCopyNodeId);
     els.btnIssueP2pQr.addEventListener("click", handleIssueP2pQr);
+    els.copyAgentPromptButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        handleCopyAgentSetupPrompt(btn);
+      });
+    });
 
     // İstatistikler
     els.statsRangeButtons.forEach(function (btn) {
