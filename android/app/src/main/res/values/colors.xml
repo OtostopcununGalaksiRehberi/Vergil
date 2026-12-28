@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="obsidian_bg">#0B1018</color>
-    <color name="obsidian_card">#131B26</color>
-    <color name="ice_blue">#60A5FA</color>
+    <color name="obsidian_bg">#0B1224</color>
+    <color name="obsidian_card">#152136</color>
+    <color name="ice_blue">#D97706</color>
+    <color name="vergil_border">#243452</color>
 </resources>

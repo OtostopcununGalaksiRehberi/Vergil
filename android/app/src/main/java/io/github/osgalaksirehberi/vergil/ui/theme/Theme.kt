@@ -11,39 +11,39 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object VergilColors {
-    val Background = Color(0xFF0B1018)
-    val Card = Color(0xFF131B26)
-    val CardElevated = Color(0xFF182230)
-    val TerminalSurface = Color(0xFF0A0F17)
-    val Border = Color(0xFF1E2A3A)
-    val BorderSubtle = Color(0xFF182231)
+    val Background = Color(0xFF0B1224)
+    val Card = Color(0xFF152136)
+    val CardElevated = Color(0xFF1B2A44)
+    val TerminalSurface = Color(0xFF0E172B)
+    val Border = Color(0xFF243452)
+    val BorderSubtle = Color(0xFF1C2A44)
 
-    val IceBlue = Color(0xFF60A5FA)
-    val IceBlueMuted = Color(0xFF1E3A5F)
-    val Emerald = Color(0xFF22C55E)
-    val EmeraldMuted = Color(0xFF123023)
-    val Amber = Color(0xFFF59E0B)
-    val AmberMuted = Color(0xFF332611)
-    val Crimson = Color(0xFFEF4444)
-    val CrimsonMuted = Color(0xFF35171C)
+    val IceBlue = Color(0xFFD97706)
+    val IceBlueMuted = Color(0xFF31261E)
+    val Emerald = Color(0xFF10B981)
+    val EmeraldMuted = Color(0xFF132E2C)
+    val Amber = Color(0xFFD97706)
+    val AmberMuted = Color(0xFF31261E)
+    val Crimson = Color(0xFFD02F2F)
+    val CrimsonMuted = Color(0xFF301C26)
 
-    val TextPrimary = Color(0xFFF1F5F9)
-    val TextSecondary = Color(0xFF94A3B8)
-    val TextMuted = Color(0xFF64748B)
-    val StarGold = Color(0xFFFBBF24)
+    val TextPrimary = Color(0xFFF5E6B5)
+    val TextSecondary = Color(0xFFDDD3BA)
+    val TextMuted = Color(0xFF9E9785)
+    val StarGold = Color(0xFFE58716)
 }
 
 private val VergilDarkColorScheme = darkColorScheme(
-    primary = VergilColors.IceBlue,
-    onPrimary = Color(0xFF061322),
-    primaryContainer = VergilColors.IceBlueMuted,
-    onPrimaryContainer = VergilColors.IceBlue,
+    primary = VergilColors.Amber,
+    onPrimary = VergilColors.Background,
+    primaryContainer = VergilColors.AmberMuted,
+    onPrimaryContainer = VergilColors.TextPrimary,
     secondary = VergilColors.Emerald,
-    onSecondary = Color(0xFF062111),
-    tertiary = VergilColors.Amber,
-    onTertiary = Color(0xFF221602),
+    onSecondary = VergilColors.Background,
+    tertiary = VergilColors.StarGold,
+    onTertiary = VergilColors.Background,
     error = VergilColors.Crimson,
-    onError = Color.White,
+    onError = VergilColors.TextPrimary,
     background = VergilColors.Background,
     onBackground = VergilColors.TextPrimary,
     surface = VergilColors.Card,
