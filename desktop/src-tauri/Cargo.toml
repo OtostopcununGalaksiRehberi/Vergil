@@ -16,7 +16,6 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "6"
 getrandom = "0.2"
@@ -40,6 +39,4 @@ walkdir = "2"
 winreg = "0.55"
 
 [dev-dependencies]
-http-body-util = "0.1"
 tempfile = "3"
-tower = { version = "0.5", features = ["util"] }

@@ -10,12 +10,13 @@
 
 pub mod store;
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use iroh::endpoint::{presets, Connection};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode};
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
 use thiserror::Error;
 use tokio::sync::{oneshot, Mutex, Semaphore};
 use tokio::task::JoinHandle;
@@ -25,9 +26,11 @@ use vergil_protocol::{
 };
 
 use crate::collectors::stats::StatsError;
-use crate::http::{self, AppState};
+use crate::config::VergilConfig;
 use crate::logging;
-use crate::p2p::store::{P2pStore, P2pStoreError};
+use crate::p2p::store::{AuthorizedPeer, P2pStore, P2pStoreError};
+use crate::service::{self, AppState};
+use crate::tray;
 
 /// Application-level QUIC close code for unauthorized peers.
 pub const UNAUTHORIZED_CLOSE_CODE: u32 = 401;
@@ -84,6 +87,7 @@ pub struct P2pStatusSnapshot {
     pub relay_url: Option<String>,
     pub direct_addrs: Vec<String>,
     pub authorized_peer_count: usize,
+    pub authorized_peers: Vec<AuthorizedPeer>,
     pub server_error: Option<String>,
 }
 
@@ -91,6 +95,7 @@ pub struct P2pStatusSnapshot {
 pub struct P2pServer {
     endpoint: Endpoint,
     store: Arc<P2pStore>,
+    app_state: Arc<RwLock<AppState>>,
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
     accept_task: Mutex<Option<JoinHandle<()>>>,
 }
@@ -136,6 +141,8 @@ impl P2pServer {
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let accept_endpoint = endpoint.clone();
         let accept_store = Arc::clone(&store);
+        let shared_state = Arc::new(RwLock::new(app_state));
+        let accept_state = Arc::clone(&shared_state);
         let concurrency = Arc::new(Semaphore::new(MAX_CONCURRENT_P2P_REQUESTS));
 
         logging::info(format!(
@@ -154,7 +161,7 @@ impl P2pServer {
                             break;
                         };
                         let conn_store = Arc::clone(&accept_store);
-                        let conn_state = app_state.clone();
+                        let conn_state = Arc::clone(&accept_state);
                         let conn_sem = Arc::clone(&concurrency);
                         tokio::spawn(async move {
                             let Ok(conn) = incoming.await else {
@@ -170,9 +177,23 @@ impl P2pServer {
         Ok(Self {
             endpoint,
             store,
+            app_state: shared_state,
             shutdown_tx: Mutex::new(Some(shutdown_tx)),
             accept_task: Mutex::new(Some(accept_task)),
         })
+    }
+
+    /// Replace the active [`AppState`] live without restarting the QUIC endpoint
+    /// or changing the node's Ed25519 identity.
+    pub fn update_app_state(&self, new_state: AppState) {
+        let mut guard = self.app_state.write().expect("app state lock poisoned");
+        *guard = new_state;
+    }
+
+    /// Return a clone of the currently active [`VergilConfig`].
+    pub fn current_config(&self) -> Arc<VergilConfig> {
+        let guard = self.app_state.read().expect("app state lock poisoned");
+        Arc::clone(&guard.config)
     }
 
     /// Return this server's public Ed25519 [`EndpointId`].
@@ -239,10 +260,12 @@ pub fn build_pairing_qr_payload(addr: &EndpointAddr, pair_token: String) -> Pair
 #[derive(Default)]
 struct P2pManagerInner {
     active: Option<P2pServer>,
+    store: Option<Arc<P2pStore>>,
+    relay_mode: Option<RelayMode>,
     server_error: Option<String>,
 }
 
-/// Thread-safe lifecycle manager for the embedded [`P2pServer`].
+/// Thread-safe lifecycle manager for the embedded [`P2pServer`] and [`P2pStore`].
 #[derive(Default)]
 pub struct P2pManager {
     inner: Mutex<P2pManagerInner>,
@@ -251,6 +274,24 @@ pub struct P2pManager {
 impl P2pManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a manager pre-bound to a persistent [`P2pStore`].
+    pub fn with_store(store: Arc<P2pStore>) -> Self {
+        Self {
+            inner: Mutex::new(P2pManagerInner {
+                active: None,
+                store: Some(store),
+                relay_mode: None,
+                server_error: None,
+            }),
+        }
+    }
+
+    /// Record a startup/runtime error when no P2P server is running.
+    pub async fn set_error(&self, message: String) {
+        let mut guard = self.inner.lock().await;
+        guard.server_error = Some(message);
     }
 
     /// Stop any running P2P server and start a fresh instance using `presets::N0`.
@@ -282,6 +323,8 @@ impl P2pManager {
         if let Some(old) = guard.active.take() {
             old.shutdown().await;
         }
+        guard.store = Some(Arc::clone(&store));
+        guard.relay_mode = relay_mode.clone();
         guard.server_error = None;
 
         match P2pServer::start_with_mode(app_state, store, relay_mode).await {
@@ -297,10 +340,93 @@ impl P2pManager {
         snapshot_locked(&guard)
     }
 
+    /// Refresh the live [`AppState`] with a newly saved [`VergilConfig`] while preserving
+    /// the persistent Ed25519 `NodeId`, active QUIC endpoint, and `authorized_peers`.
+    ///
+    /// If the server is not yet running and a backing [`P2pStore`] is configured, starts it.
+    pub async fn reload_config(
+        &self,
+        cfg: VergilConfig,
+        app_handle: Option<AppHandle>,
+    ) -> P2pStatusSnapshot {
+        let new_state = AppState::from_config(cfg);
+        let snapshot = {
+            let mut guard = self.inner.lock().await;
+            if let Some(server) = guard.active.as_ref() {
+                server.update_app_state(new_state);
+                guard.server_error = None;
+            } else if let Some(store) = guard.store.clone() {
+                let relay_mode = guard.relay_mode.clone();
+                guard.server_error = None;
+                match P2pServer::start_with_mode(new_state, store, relay_mode).await {
+                    Ok(server) => {
+                        guard.active = Some(server);
+                    }
+                    Err(err) => {
+                        logging::error(format!("Failed to start Vergil P2P server: {err}"));
+                        guard.server_error = Some(err.to_string());
+                    }
+                }
+            } else if guard.server_error.is_none() {
+                guard.server_error = Some("P2P kimlik deposu başlatılmadı.".to_string());
+            }
+            snapshot_locked(&guard)
+        };
+
+        if let Some(handle) = app_handle {
+            tray::update_tray_p2p_status(
+                &handle,
+                snapshot.running,
+                snapshot.server_error.as_deref(),
+            );
+        }
+
+        snapshot
+    }
+
     /// Return the current P2P server lifecycle snapshot.
     pub async fn status(&self) -> P2pStatusSnapshot {
         let guard = self.inner.lock().await;
         snapshot_locked(&guard)
+    }
+
+    /// Return a snapshot of all currently authorized peers.
+    pub async fn authorized_peers(&self) -> Vec<AuthorizedPeer> {
+        let guard = self.inner.lock().await;
+        if let Some(server) = guard.active.as_ref() {
+            server.store().authorized_peers()
+        } else if let Some(store) = guard.store.as_ref() {
+            store.authorized_peers()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Revoke an authorized peer by `peer_id` and return the updated peer list.
+    pub async fn revoke_peer(&self, peer_id: &str) -> Result<Vec<AuthorizedPeer>, P2pError> {
+        let store = {
+            let guard = self.inner.lock().await;
+            guard
+                .active
+                .as_ref()
+                .map(|s| Arc::clone(s.store()))
+                .or_else(|| guard.store.clone())
+                .ok_or(P2pError::NotRunning)?
+        };
+        let _ = store.revoke_peer(peer_id)?;
+        Ok(store.authorized_peers())
+    }
+
+    /// Return the active [`VergilConfig`] held by the running P2P server, if any.
+    pub async fn current_config(&self) -> Option<Arc<VergilConfig>> {
+        let guard = self.inner.lock().await;
+        guard.active.as_ref().map(P2pServer::current_config)
+    }
+
+    /// Return the current [`EndpointAddr`] of the running P2P server, if any.
+    pub async fn endpoint_addr(&self) -> Option<EndpointAddr> {
+        let guard = self.inner.lock().await;
+        guard.active.as_ref().map(P2pServer::endpoint_addr)
     }
 
     /// Issue a fresh pairing token and return the structured QR payload.
@@ -331,22 +457,31 @@ fn snapshot_locked(guard: &P2pManagerInner) -> P2pStatusSnapshot {
         let mut direct_addrs: Vec<String> = addr.ip_addrs().map(|sa| sa.to_string()).collect();
         direct_addrs.sort();
         direct_addrs.dedup();
+        let authorized_peers = server.store().authorized_peers();
 
         P2pStatusSnapshot {
             running: true,
             node_id: Some(addr.id.to_string()),
             relay_url,
             direct_addrs,
-            authorized_peer_count: server.store().authorized_peers().len(),
+            authorized_peer_count: authorized_peers.len(),
+            authorized_peers,
             server_error: None,
         }
     } else {
+        let authorized_peers = guard
+            .store
+            .as_ref()
+            .map(|s| s.authorized_peers())
+            .unwrap_or_default();
+
         P2pStatusSnapshot {
             running: false,
             node_id: None,
             relay_url: None,
             direct_addrs: Vec::new(),
-            authorized_peer_count: 0,
+            authorized_peer_count: authorized_peers.len(),
+            authorized_peers,
             server_error: guard.server_error.clone(),
         }
     }
@@ -354,7 +489,7 @@ fn snapshot_locked(guard: &P2pManagerInner) -> P2pStatusSnapshot {
 
 async fn handle_connection(
     conn: Connection,
-    app_state: AppState,
+    app_state: Arc<RwLock<AppState>>,
     store: Arc<P2pStore>,
     concurrency: Arc<Semaphore>,
 ) {
@@ -453,7 +588,7 @@ async fn handle_unauthorized_connection(
 async fn handle_authorized_connection(
     conn: Connection,
     peer_id: String,
-    app_state: AppState,
+    app_state: Arc<RwLock<AppState>>,
     store: Arc<P2pStore>,
     concurrency: Arc<Semaphore>,
 ) {
@@ -479,7 +614,10 @@ async fn handle_authorized_connection(
             continue;
         };
 
-        let task_state = app_state.clone();
+        let task_state = {
+            let guard = app_state.read().expect("app state lock poisoned");
+            guard.clone()
+        };
         let task_store = Arc::clone(&store);
         let task_peer_id = peer_id.clone();
 
@@ -543,10 +681,10 @@ async fn dispatch_authorized_request(
             },
         },
         RpcRequest::Health => {
-            let payload = http::build_health_response(state);
+            let payload = service::build_health_response(state);
             serialize_json_response(&payload)
         }
-        RpcRequest::Overview => match http::collect_overview_response(state).await {
+        RpcRequest::Overview => match service::collect_overview_response(state).await {
             Ok(payload) => serialize_json_response(&payload),
             Err(detail) => RpcResponse::Error {
                 code: "internal_error".to_string(),
@@ -652,7 +790,7 @@ mod tests {
         cfg.modules.agy_usage = false;
         cfg.modules.deepseek_balance = false;
         cfg.modules.antigravity_stats = false;
-        cfg.server.allow_remote_stop = true;
+        cfg.security.allow_remote_stop = true;
 
         let state = AppState::from_config(cfg);
         let store = Arc::new(

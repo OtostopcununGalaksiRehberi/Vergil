@@ -55,7 +55,7 @@
       </header>
 
       <div id="server-error-banner" class="alert alert-error hidden" role="alert">
-        <strong class="alert-title">Sunucu Hatası:</strong>
+        <strong class="alert-title">P2P Hatası:</strong>
         <span id="server-error-text" class="alert-body"></span>
       </div>
 
@@ -108,7 +108,7 @@
       </nav>
 
       <main class="main-content">
-        <!-- SEKME 1: KURULUM & QR -->
+        <!-- SEKME 1: KURULUM & QR (Yalnızca 2 Sade Kart) -->
         <section
           id="panel-setup"
           class="tab-panel"
@@ -143,7 +143,7 @@
                     type="text"
                     id="quick-root-input"
                     class="input"
-                    placeholder="Örn: C:\Users\adiniz\Projects"
+                    placeholder="Örn: C:\Projects"
                     autocomplete="off"
                     spellcheck="false"
                   />
@@ -163,165 +163,113 @@
               </div>
             </article>
 
-            <!-- ADIM 2: TAILSCALE & ERİŞİM MODU -->
-            <article class="card step-card" id="step-tailscale-card">
+            <!-- ADIM 2: HESAPSIZ P2P EŞLEŞTİRME & EŞLİ CİHAZLAR -->
+            <article class="card step-card" id="step-p2p-card">
               <div class="card-header">
                 <div class="card-title-group">
                   <span class="step-pill">Adım 2</span>
                   <div>
-                    <h2>Tailscale &amp; Erişim Modu</h2>
+                    <h2>Hesapsız P2P Eşleştirme &amp; Eşli Cihazlar</h2>
                     <p class="card-subtitle">
-                      Telefonunuzun Vergil sunucusuna güvenli HTTPS ile bağlanması için Özel Ağ (Serve) veya Funnel erişimini yönetin.
+                      Hesap, port veya ek servis gerekmeden doğrudan şifreli QUIC bağlantısı ile telefonunuzu eşleştirin.
                     </p>
                   </div>
                 </div>
                 <div class="header-right">
-                  <span id="ts-summary-badge" class="badge badge-muted">Kontrol ediliyor…</span>
-                  <button type="button" id="btn-ts-refresh" class="btn btn-ghost btn-sm">
+                  <span id="p2p-status-badge" class="badge badge-muted">
+                    <span class="badge-dot" aria-hidden="true"></span>
+                    <span id="p2p-status-text">Kontrol ediliyor…</span>
+                  </span>
+                  <button type="button" id="btn-p2p-refresh" class="btn btn-ghost btn-sm">
                     Durumu Yenile
                   </button>
                 </div>
               </div>
 
               <div class="card-body">
+                <!-- Canlı P2P Durumu -->
                 <div class="kv-grid">
                   <div class="kv-item">
-                    <span class="kv-label">Kurulum</span>
-                    <span id="ts-installed" class="kv-value">—</span>
+                    <span class="kv-label">Node ID</span>
+                    <div class="kv-copy-row">
+                      <code id="p2p-node-id" class="kv-value mono">—</code>
+                      <button
+                        type="button"
+                        id="btn-copy-node-id"
+                        class="btn btn-secondary btn-sm"
+                        disabled
+                      >
+                        Kopyala
+                      </button>
+                    </div>
                   </div>
                   <div class="kv-item">
-                    <span class="kv-label">Oturum Durumu</span>
-                    <span id="ts-logged-in" class="kv-value">—</span>
-                  </div>
-                  <div class="kv-item">
-                    <span class="kv-label">MagicDNS / Aktif URL</span>
-                    <span id="ts-dns-url" class="kv-value mono">—</span>
-                  </div>
-                  <div class="kv-item">
-                    <span class="kv-label">Aktif Erişim Modu</span>
-                    <span id="ts-exposure-status" class="kv-value">—</span>
+                    <span class="kv-label">Röle Durumu</span>
+                    <span id="p2p-relay-status" class="kv-value tone-muted">—</span>
                   </div>
                 </div>
 
-                <div id="ts-mode-banner" class="exposure-mode-banner mode-off">
-                  <div class="exposure-mode-head">
-                    <span id="ts-mode-badge" class="badge badge-muted">Kapalı</span>
-                    <span id="ts-target-port-pill" class="port-target-pill mono hidden"></span>
-                  </div>
-                  <p id="ts-mode-desc" class="exposure-mode-desc">
-                    Tailscale erişim durumu kontrol ediliyor…
-                  </p>
-                </div>
-
-                <p id="ts-detail-text" class="detail-line hidden"></p>
-
-                <div id="ts-funnel-confirm-box" class="funnel-confirm hidden" role="alert">
-                  <p class="funnel-confirm-warning">
-                    Dikkat: Tailscale Funnel sunucunuzu genel internete açar. Erişim gizli yol öneki, Bearer token ve Stealth 404 ile korunur; ancak yalnızca kendi Tailscale cihazlarınızdan bağlanacaksanız Özel Ağ (Serve) modu önerilir. Funnel başlatılsın mı?
-                  </p>
-                  <div class="funnel-confirm-actions">
-                    <button type="button" id="btn-ts-funnel-confirm" class="btn btn-amber btn-sm">
-                      Evet, Funnel'ı Başlat
+                <!-- Tek Kullanımlık 2 Dakikalık Eşleştirme QR -->
+                <div class="p2p-qr-section">
+                  <div class="p2p-qr-toolbar">
+                    <button
+                      type="button"
+                      id="btn-issue-p2p-qr"
+                      class="btn btn-amber"
+                      disabled
+                    >
+                      Yeni Eşleştirme QR'ı Üret (2 dk)
                     </button>
-                    <button type="button" id="btn-ts-funnel-cancel" class="btn btn-ghost btn-sm">
-                      Vazgeç
-                    </button>
-                  </div>
-                </div>
-
-                <div id="ts-funnel-apply-box" class="notice notice-info hidden">
-                  <div class="notice-stack">
-                    <span id="ts-funnel-apply-text"></span>
-                    <button type="button" id="btn-apply-funnel-url" class="btn btn-primary btn-sm">
-                      URL'yi Kaydet &amp; QR Yenile
-                    </button>
-                  </div>
-                </div>
-
-                <div class="card-actions">
-                  <button type="button" id="btn-ts-download" class="btn btn-primary hidden">
-                    Tailscale İndir
-                  </button>
-                  <button type="button" id="btn-ts-serve" class="btn btn-primary hidden">
-                    Özel Ağ Başlat (Önerilen)
-                  </button>
-                  <button type="button" id="btn-ts-funnel" class="btn btn-amber hidden">
-                    Funnel Başlat (İnternete Aç)
-                  </button>
-                  <button type="button" id="btn-ts-disable" class="btn btn-danger-outline hidden" disabled>
-                    Erişimi Kapat
-                  </button>
-                  <button type="button" id="btn-ts-approve" class="btn btn-amber hidden">
-                    Tarayıcıda Onayla
-                  </button>
-                </div>
-              </div>
-            </article>
-
-            <!-- ADIM 3: TELEFON EŞLEŞTİRME QR KODU -->
-            <article class="card step-card" id="step-qr-card">
-              <div class="card-header">
-                <div class="card-title-group">
-                  <span class="step-pill">Adım 3</span>
-                  <div>
-                    <h2>Telefon Eşleştirme QR Kodu</h2>
-                    <p class="card-subtitle">
-                      Vergil Android uygulamasından tarayarak sunucu adresi ve erişim anahtarını tek seferde aktarın.
-                    </p>
-                  </div>
-                </div>
-                <span id="qr-status-badge" class="badge badge-muted">Kontrol ediliyor</span>
-              </div>
-
-              <div class="card-body">
-                <div id="qr-ready-view" class="qr-layout hidden">
-                  <div class="qr-frame" aria-label="Eşleştirme QR Kodu">
-                    <div id="qr-svg-host" class="qr-svg-host"></div>
+                    <span id="p2p-qr-countdown-badge" class="badge badge-amber hidden">
+                      <span class="badge-dot" aria-hidden="true"></span>
+                      <span id="p2p-qr-countdown-value" class="mono">02:00</span>
+                    </span>
                   </div>
 
-                  <div class="qr-details">
-                    <p class="qr-hint">
-                      Telefonunuzda Vergil uygulamasını açın ve <strong>QR ile Eşleştir</strong> adımında bu kodu okutun.
-                    </p>
-
-                    <div class="copy-field">
-                      <span class="copy-label">Eşleştirme Sunucu URL'si</span>
-                      <div class="copy-row">
-                        <code id="qr-public-url" class="copy-value">—</code>
-                        <button type="button" id="btn-copy-url" class="btn btn-secondary btn-sm">
-                          URL Kopyala
-                        </button>
-                      </div>
-                      <span class="field-hint">
-                        Gizli yol öneki (<code>/v/...</code>) dahil tam eşleştirme adresidir; kopyalama ve QR bu adresi kullanır.
-                      </span>
+                  <div id="p2p-qr-active-view" class="qr-layout hidden">
+                    <div class="qr-frame" aria-label="P2P Eşleştirme QR Kodu">
+                      <div id="p2p-qr-svg-host" class="qr-svg-host"></div>
                     </div>
 
-                    <div class="copy-field">
-                      <span class="copy-label">Erişim Token'ı (Gizli)</span>
-                      <div class="copy-row">
-                        <code id="qr-token-preview" class="copy-value">—</code>
-                        <button type="button" id="btn-copy-token" class="btn btn-secondary btn-sm">
-                          Token'ı Kopyala
-                        </button>
-                      </div>
+                    <div class="qr-details">
+                      <p class="qr-hint">
+                        Telefonunuzda Vergil uygulamasını açın ve <strong>QR ile Eşleştir</strong> ekranından bu kodu tarayın.
+                      </p>
+                      <p id="p2p-qr-countdown-hint" class="detail-line">
+                        Tek kullanımlık eşleştirme kodu — süre dolduğunda otomatik temizlenir.
+                      </p>
                       <span class="field-hint">
-                        Güvenlik için tam token ekranda gösterilmez; kopyaladığınızda doğrudan panoya aktarılır.
+                        Her QR kodu yalnızca tek bir cihaz eşleştirmesi için 120 saniye boyunca geçerlidir.
                       </span>
                     </div>
                   </div>
+
+                  <div id="p2p-qr-expired-view" class="notice notice-amber hidden">
+                    QR kodunun 2 dakikalık geçerlilik süresi doldu ve güvenlik nedeniyle temizlendi. Eşleştirme için yeni bir QR kodu üretin.
+                  </div>
                 </div>
 
-                <div id="qr-not-ready-view" class="notice notice-amber hidden">
-                  <div class="notice-stack">
+                <!-- Eşli Cihazlar Listesi -->
+                <div class="p2p-peers-section">
+                  <div class="peers-header">
                     <div>
-                      <strong>QR Kodu Henüz Hazır Değil</strong>
-                      <p id="qr-not-ready-reason" class="notice-subtext"></p>
+                      <h3 class="subsection-title">Eşli Cihazlar</h3>
+                      <p class="field-hint">
+                        Bu masaüstüne erişim izni bulunan mobil cihazlar. İstediğiniz cihazın yetkisini anında kaldırabilirsiniz.
+                      </p>
                     </div>
-                    <button type="button" id="btn-qr-goto-settings" class="btn btn-secondary btn-sm">
-                      Ayarlara Git
-                    </button>
+                    <span id="p2p-peers-count-badge" class="badge badge-muted">0 cihaz</span>
                   </div>
+
+                  <p id="p2p-peers-empty" class="peers-empty">
+                    Henüz eşleştirilmiş cihaz yok. Yukarıdan yeni bir QR kodu üretip telefonunuzdan tarayın.
+                  </p>
+
+                  <ul
+                    id="p2p-peers-list"
+                    class="peer-list hidden"
+                    aria-label="Eşli cihazlar listesi"
+                  ></ul>
                 </div>
               </div>
             </article>
@@ -406,75 +354,6 @@
           aria-labelledby="tab-btn-settings"
         >
           <form id="settings-form" class="settings-form" novalidate>
-            <!-- SUNUCU & AĞ -->
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Sunucu &amp; Ağ</h2>
-                  <p class="card-subtitle">Yerel API dinleme adresi, genel Tailscale adresi ve sistem başlangıcı.</p>
-                </div>
-              </div>
-              <div class="card-body">
-                <div class="form-grid-2">
-                  <label class="field">
-                    <span class="field-label">Sunucu Adresi (Host)</span>
-                    <input
-                      type="text"
-                      id="cfg-host"
-                      class="input mono"
-                      placeholder="127.0.0.1"
-                      autocomplete="off"
-                      spellcheck="false"
-                      required
-                    />
-                  </label>
-
-                  <label class="field">
-                    <span class="field-label">Port (1024–49151)</span>
-                    <input
-                      type="number"
-                      id="cfg-port"
-                      class="input mono"
-                      min="1024"
-                      max="49151"
-                      step="1"
-                      placeholder="8787"
-                      required
-                    />
-                    <span class="field-hint">
-                      Güvenli port aralığı: 1024–49151 (ayrıcalıklı ve geçici portlar engellenir).
-                    </span>
-                  </label>
-                </div>
-
-                <label class="field">
-                  <span class="field-label">Genel URL (Tailscale Serve / Funnel)</span>
-                  <input
-                    type="url"
-                    id="cfg-public-url"
-                    class="input mono"
-                    placeholder="https://your-pc.tailXXXX.ts.net"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <span class="field-hint">
-                    QR eşleştirme için <code>https://</code> ile başlayan taban adresi girin; gizli yol öneki (<code>/v/...</code>) otomatik eklenir.
-                  </span>
-                </label>
-
-                <label class="toggle-row">
-                  <span class="toggle-copy">
-                    <span class="toggle-title">Başlangıçta Çalıştır</span>
-                    <span class="toggle-desc">Bilgisayar açıldığında Vergil sistem tepsisinde otomatik başlar.</span>
-                  </span>
-                  <span class="switch">
-                    <input type="checkbox" id="cfg-autostart" />
-                    <span class="switch-slider" aria-hidden="true"></span>
-                  </span>
-                </label>
-              </div>
-            </article>
-
             <!-- İZLENEN KLASÖRLER -->
             <article class="card" id="settings-roots-card">
               <div class="card-header">
@@ -494,95 +373,12 @@
               </div>
             </article>
 
-            <!-- GÜVENLİK & UZAKTAN KONTROL -->
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Güvenlik &amp; Uzaktan Kontrol</h2>
-                  <p class="card-subtitle">Mobil uygulamadan çalıştırma izinleri ve erişim token yönetimi.</p>
-                </div>
-              </div>
-              <div class="card-body">
-                <div class="toggle-list">
-                  <label class="toggle-row">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Gizli Mod (Stealth 404)</span>
-                      <span class="toggle-desc">Yetkisiz istekler, hatalı token'lar ve yanlış yollar boş 404 dönerek sunucuyu botlardan gizler.</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="cfg-stealth-mode" checked />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-row">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Uzaktan Durdurmaya İzin Ver</span>
-                      <span class="toggle-desc">Telefon uygulamasından aktif proje süreçlerini durdurma yetkisi.</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="cfg-allow-remote-stop" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-row">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Uzaktan Başlatmaya İzin Ver</span>
-                      <span class="toggle-desc">Telefon uygulamasından tanımlı proje görevlerini başlatma yetkisi.</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="cfg-allow-remote-start" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-                  <span class="field-hint">
-                    Projelerde Başlat butonunun görünmesi için <code>~/.vergil/config.yaml</code> içinde ilgili proje için <code>project_runners</code> komutu tanımlanmalıdır.
-                  </span>
-                </div>
-
-                <div class="token-box">
-                  <div class="token-meta">
-                    <span class="field-label">Mevcut Erişim Token'ı</span>
-                    <code id="settings-token-preview" class="copy-value">—</code>
-                  </div>
-
-                  <div class="token-actions">
-                    <button type="button" id="btn-settings-copy-token" class="btn btn-secondary btn-sm">
-                      Token'ı Kopyala
-                    </button>
-                    <button type="button" id="btn-regen-start" class="btn btn-danger-outline btn-sm">
-                      Token'ı Yenile
-                    </button>
-                  </div>
-
-                  <span class="field-hint">
-                    Token yenilendiğinde hem Bearer erişim anahtarı hem de gizli URL yol öneki (<code>/v/...</code>) birlikte yenilenir; telefondan QR kodunu tekrar okutmanız gerekir.
-                  </span>
-
-                  <div id="regen-confirm-box" class="regen-confirm hidden" role="alert">
-                    <p class="regen-warning">
-                      Emin misiniz? Hem Bearer token hem de gizli URL yol öneki (/v/...) birlikte yenilenecek; mevcut telefon bağlantısı kesilecek ve yeni QR kodunu tekrar okutmanız gerekecektir.
-                    </p>
-                    <div class="regen-confirm-actions">
-                      <button type="button" id="btn-regen-confirm" class="btn btn-danger btn-sm">
-                        Evet, Token ve Yolu Yenile
-                      </button>
-                      <button type="button" id="btn-regen-cancel" class="btn btn-ghost btn-sm">
-                        Vazgeç
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </article>
-
             <!-- MODÜLLER -->
             <article class="card">
               <div class="card-header">
                 <div>
                   <h2>Modüller</h2>
-                  <p class="card-subtitle">API yanıtlarında ve mobil uygulamada etkin olacak veri kaynaklarını seçin.</p>
+                  <p class="card-subtitle">P2P yanıtlarında ve mobil uygulamada etkin olacak veri kaynaklarını seçin.</p>
                 </div>
               </div>
               <div class="card-body">
@@ -652,6 +448,44 @@
                       <span class="switch-slider" aria-hidden="true"></span>
                     </span>
                   </label>
+                </div>
+              </div>
+            </article>
+
+            <!-- UZAKTAN KONTROL -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Uzaktan Kontrol</h2>
+                  <p class="card-subtitle">Eşleştirilmiş mobil cihazların proje süreçlerini başlatma ve durdurma yetkileri.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="toggle-list">
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Uzaktan Durdurmaya İzin Ver</span>
+                      <span class="toggle-desc">Telefon uygulamasından aktif proje süreçlerini durdurma yetkisi.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-allow-remote-stop" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Uzaktan Başlatmaya İzin Ver</span>
+                      <span class="toggle-desc">Telefon uygulamasından tanımlı proje görevlerini başlatma yetkisi.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-allow-remote-start" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                  <span class="field-hint">
+                    Projelerde Başlat butonunun görünmesi için <code>~/.vergil/config.yaml</code> içinde ilgili proje için <code>project_runners</code> komutu tanımlanmalıdır.
+                  </span>
                 </div>
               </div>
             </article>
@@ -728,7 +562,7 @@
                       type="text"
                       id="cfg-deepseek-ledger-input"
                       class="input mono"
-                      placeholder="Örn: C:\path\to\logs veya ~/.tool/ledger.jsonl"
+                      placeholder="Örn: ~/.vergil/extra-ledger.jsonl"
                       autocomplete="off"
                       spellcheck="false"
                       aria-label="Yeni DeepSeek token kayıt yolu"
@@ -742,6 +576,28 @@
                     </button>
                   </div>
                 </div>
+              </div>
+            </article>
+
+            <!-- WINDOWS BAŞLANGIÇTA ÇALIŞTIR -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Windows Başlangıç</h2>
+                  <p class="card-subtitle">Oturum açıldığında Vergil'in sistem tepsisinde otomatik başlatılması.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <label class="toggle-row">
+                  <span class="toggle-copy">
+                    <span class="toggle-title">Windows Başlangıçta Çalıştır</span>
+                    <span class="toggle-desc">Bilgisayar açıldığında Vergil sistem tepsisinde ve P2P hazır durumda otomatik başlar.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="cfg-autostart" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </span>
+                </label>
               </div>
             </article>
 

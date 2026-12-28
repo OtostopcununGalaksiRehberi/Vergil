@@ -1,7 +1,4 @@
 //! Configuration loader, validator, and atomic YAML writer for Vergil Desktop.
-//!
-//! Mirrors `server/vergil_server/config.py` in schema, defaults, path expansion,
-//! validation rules, and file resolution order.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -24,68 +21,11 @@ pub const KNOWN_MODULES: &[&str] = &[
 
 pub const DEFAULT_IGNORE_DIRS: &[&str] = &[".git", "node_modules", ".venv", "_archive"];
 
-pub const SAFE_PORT_MIN: u16 = 1024;
-pub const SAFE_PORT_MAX: u16 = 49151;
-pub const MAX_PATH_PREFIX_LEN: usize = 128;
-
-pub fn is_safe_port(port: u16) -> bool {
-    (SAFE_PORT_MIN..=SAFE_PORT_MAX).contains(&port)
-}
-
-/// Validate and normalize a secret URL path prefix.
-///
-/// Empty input stays `""` for backward compatibility with legacy configs.
-/// Non-empty prefixes are normalized to start with `/` and not end with `/`,
-/// restricted to `[A-Za-z0-9/_-]`, max 128 bytes, without `..`, empty segments,
-/// whitespace, or control characters.
-pub fn normalize_path_prefix(raw: &str) -> Result<String, ConfigError> {
-    if raw.is_empty() {
-        return Ok(String::new());
-    }
-    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(ConfigError::Invalid(
-            "server.path_prefix must not contain whitespace or control characters".to_string(),
-        ));
-    }
-    if raw.contains("..") {
-        return Err(ConfigError::Invalid(
-            "server.path_prefix must not contain '..'".to_string(),
-        ));
-    }
-    if !raw
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-'))
-    {
-        return Err(ConfigError::Invalid(
-            "server.path_prefix may only contain ASCII letters, digits, '/', '_', and '-'"
-                .to_string(),
-        ));
-    }
-
-    let core = raw.trim_matches('/');
-    if core.is_empty() {
-        return Ok(String::new());
-    }
-    if core.contains("//") {
-        return Err(ConfigError::Invalid(
-            "server.path_prefix must not contain empty path segments ('//')".to_string(),
-        ));
-    }
-
-    let normalized = format!("/{core}");
-    if normalized.len() > MAX_PATH_PREFIX_LEN {
-        return Err(ConfigError::Invalid(format!(
-            "server.path_prefix must be at most {MAX_PATH_PREFIX_LEN} characters"
-        )));
-    }
-    Ok(normalized)
-}
-
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("Configuration file not found: {0}. Run `vergil setup` or `vergil init` to create one.")]
+    #[error("Configuration file not found: {0}.")]
     NotFound(PathBuf),
 
     #[error("Failed to read YAML config {path}: {message}")]
@@ -103,50 +43,18 @@ pub enum ConfigError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RateLimitConfig {
-    pub max_auth_failures: usize,
-    pub lockout_seconds: u64,
-}
-
-impl Default for RateLimitConfig {
-    fn default() -> Self {
-        Self {
-            max_auth_failures: 5,
-            lockout_seconds: 900,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServerConfig {
-    pub host: String,
-    pub port: u16,
-    pub public_url: String,
-    pub path_prefix: String,
-    pub stealth_mode: bool,
-    pub auth_token: String,
-    pub allow_remote_stop: bool,
-    pub rate_limit: RateLimitConfig,
-}
-
-impl Default for ServerConfig {
-    fn default() -> Self {
-        Self {
-            host: "127.0.0.1".to_string(),
-            port: 8787,
-            public_url: String::new(),
-            path_prefix: String::new(),
-            stealth_mode: true,
-            auth_token: String::new(),
-            allow_remote_stop: true,
-            rate_limit: RateLimitConfig::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SecurityConfig {
+    pub allow_remote_stop: bool,
     pub allow_remote_start: bool,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            allow_remote_stop: true,
+            allow_remote_start: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,7 +146,6 @@ impl Default for CacheTtlConfig {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct VergilConfig {
-    pub server: ServerConfig,
     pub security: SecurityConfig,
     pub project_runners: BTreeMap<String, ProjectRunnerConfig>,
     pub watch_roots: Vec<PathBuf>,
@@ -253,7 +160,6 @@ pub struct VergilConfig {
 impl Default for VergilConfig {
     fn default() -> Self {
         Self {
-            server: ServerConfig::default(),
             security: SecurityConfig::default(),
             project_runners: BTreeMap::new(),
             watch_roots: Vec::new(),
@@ -551,86 +457,23 @@ pub fn parse_config_value(
         }
     };
 
-    // server section
-    let raw_server = get_optional_mapping(root, "server", "server")?.unwrap_or(&empty_map);
-    let raw_rl =
-        get_optional_mapping(raw_server, "rate_limit", "server.rate_limit")?.unwrap_or(&empty_map);
-
-    let max_auth_failures = match mapping_get(raw_rl, "max_auth_failures") {
-        None => 5usize,
-        Some(v) => require_i64(v, "server.rate_limit.max_auth_failures", Some(1), None)? as usize,
-    };
-    let lockout_seconds = match mapping_get(raw_rl, "lockout_seconds") {
-        None => 900u64,
-        Some(v) => require_i64(v, "server.rate_limit.lockout_seconds", Some(1), None)? as u64,
-    };
-
-    let host = match mapping_get(raw_server, "host") {
-        None => "127.0.0.1".to_string(),
-        Some(v) => scalar_to_string(v, "server.host")?.trim().to_string(),
-    };
-    if host.is_empty() {
-        return Err(ConfigError::Invalid("server.host must not be empty".to_string()));
-    }
-
-    let port = match mapping_get(raw_server, "port") {
-        None => 8787u16,
-        Some(v) => require_i64(
-            v,
-            "server.port",
-            Some(i64::from(SAFE_PORT_MIN)),
-            Some(i64::from(SAFE_PORT_MAX)),
-        )? as u16,
-    };
-
-    let public_url = match mapping_get(raw_server, "public_url") {
-        None => String::new(),
-        Some(v) => scalar_to_string(v, "server.public_url")?
-            .trim()
-            .trim_end_matches('/')
-            .to_string(),
-    };
-
-    let path_prefix = match mapping_get(raw_server, "path_prefix") {
-        None | Some(Value::Null) => String::new(),
-        Some(v) => {
-            let raw = scalar_to_string(v, "server.path_prefix")?;
-            normalize_path_prefix(&raw)?
-        }
-    };
-
-    let stealth_mode = match mapping_get(raw_server, "stealth_mode") {
-        None => true,
-        Some(v) => require_bool(v, "server.stealth_mode")?,
-    };
-
-    let auth_token = match mapping_get(raw_server, "auth_token") {
-        None => String::new(),
-        Some(v) => scalar_to_string(v, "server.auth_token")?.trim().to_string(),
-    };
-
-    let allow_remote_stop = match mapping_get(raw_server, "allow_remote_stop") {
-        None => true,
-        Some(v) => require_bool(v, "server.allow_remote_stop")?,
-    };
-
-    let server_cfg = ServerConfig {
-        host,
-        port,
-        public_url,
-        path_prefix,
-        stealth_mode,
-        auth_token,
-        allow_remote_stop,
-        rate_limit: RateLimitConfig {
-            max_auth_failures,
-            lockout_seconds,
+    // Legacy v2 `server:` compatibility: read `server.allow_remote_stop` as a fallback
+    // for `security.allow_remote_stop` and silently ignore all legacy HTTP/Tailscale keys.
+    let legacy_allow_remote_stop = match mapping_get(root, "server") {
+        Some(Value::Mapping(raw_server)) => match mapping_get(raw_server, "allow_remote_stop") {
+            Some(v) => Some(require_bool(v, "server.allow_remote_stop")?),
+            None => None,
         },
+        _ => None,
     };
 
-    // security section (fail-closed defaults)
+    // security section (allow_remote_stop defaults to true; allow_remote_start defaults to false)
     let raw_security = get_optional_mapping(root, "security", "security")?.unwrap_or(&empty_map);
     let security_cfg = SecurityConfig {
+        allow_remote_stop: match mapping_get(raw_security, "allow_remote_stop") {
+            Some(v) => require_bool(v, "security.allow_remote_stop")?,
+            None => legacy_allow_remote_stop.unwrap_or(true),
+        },
         allow_remote_start: match mapping_get(raw_security, "allow_remote_start") {
             None => false,
             Some(v) => require_bool(v, "security.allow_remote_start")?,
@@ -909,7 +752,6 @@ pub fn parse_config_value(
     };
 
     Ok(VergilConfig {
-        server: server_cfg,
         security: security_cfg,
         project_runners,
         watch_roots,
@@ -953,26 +795,8 @@ fn path_to_posix(path: &Path) -> String {
 }
 
 #[derive(Serialize)]
-struct SerializableRateLimit {
-    max_auth_failures: usize,
-    lockout_seconds: u64,
-}
-
-#[derive(Serialize)]
-struct SerializableServer<'a> {
-    host: &'a str,
-    port: u16,
-    public_url: &'a str,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    path_prefix: String,
-    stealth_mode: bool,
-    auth_token: &'a str,
-    allow_remote_stop: bool,
-    rate_limit: SerializableRateLimit,
-}
-
-#[derive(Serialize)]
 struct SerializableSecurity {
+    allow_remote_stop: bool,
     allow_remote_start: bool,
 }
 
@@ -1018,7 +842,6 @@ struct SerializableCacheTtl {
 
 #[derive(Serialize)]
 struct SerializableConfig<'a> {
-    server: SerializableServer<'a>,
     security: SerializableSecurity,
     project_runners: BTreeMap<&'a str, SerializableProjectRunner<'a>>,
     watch_roots: Vec<String>,
@@ -1029,7 +852,7 @@ struct SerializableConfig<'a> {
     cache_ttl_seconds: SerializableCacheTtl,
 }
 
-/// Serialize a [`VergilConfig`] to a YAML string matching `config.py`'s layout.
+/// Serialize a [`VergilConfig`] to a clean P2P YAML string.
 pub fn config_to_yaml(cfg: &VergilConfig) -> Result<String, ConfigError> {
     let project_runners = cfg
         .project_runners
@@ -1046,20 +869,8 @@ pub fn config_to_yaml(cfg: &VergilConfig) -> Result<String, ConfigError> {
         .collect();
 
     let serializable = SerializableConfig {
-        server: SerializableServer {
-            host: &cfg.server.host,
-            port: cfg.server.port,
-            public_url: &cfg.server.public_url,
-            path_prefix: cfg.server.path_prefix.clone(),
-            stealth_mode: cfg.server.stealth_mode,
-            auth_token: &cfg.server.auth_token,
-            allow_remote_stop: cfg.server.allow_remote_stop,
-            rate_limit: SerializableRateLimit {
-                max_auth_failures: cfg.server.rate_limit.max_auth_failures,
-                lockout_seconds: cfg.server.rate_limit.lockout_seconds,
-            },
-        },
         security: SerializableSecurity {
+            allow_remote_stop: cfg.security.allow_remote_stop,
             allow_remote_start: cfg.security.allow_remote_start,
         },
         project_runners,
@@ -1153,15 +964,7 @@ mod tests {
     #[test]
     fn defaults_load_from_empty_yaml() {
         let cfg = parse_config_str("", None).expect("empty YAML should load defaults");
-        assert_eq!(cfg.server.host, "127.0.0.1");
-        assert_eq!(cfg.server.port, 8787);
-        assert_eq!(cfg.server.public_url, "");
-        assert_eq!(cfg.server.path_prefix, "");
-        assert!(cfg.server.stealth_mode);
-        assert_eq!(cfg.server.auth_token, "");
-        assert!(cfg.server.allow_remote_stop);
-        assert_eq!(cfg.server.rate_limit.max_auth_failures, 5);
-        assert_eq!(cfg.server.rate_limit.lockout_seconds, 900);
+        assert!(cfg.security.allow_remote_stop);
         assert!(!cfg.security.allow_remote_start);
         assert!(cfg.project_runners.is_empty());
         assert!(cfg.watch_roots.is_empty());
@@ -1192,91 +995,66 @@ modules:
     }
 
     #[test]
-    fn rejects_invalid_port() {
-        for bad_yaml in [
-            "server:\n  port: 0\n",
-            "server:\n  port: 80\n",
-            "server:\n  port: 1023\n",
-            "server:\n  port: 49152\n",
-            "server:\n  port: 65535\n",
-            "server:\n  port: 70000\n",
-            "server:\n  port: true\n",
-            "server:\n  port: \"8787\"\n",
-        ] {
-            assert!(
-                parse_config_str(bad_yaml, None).is_err(),
-                "expected error for:\n{bad_yaml}"
-            );
-        }
-
-        for good_port in [1024u16, 8787u16, 49151u16] {
-            assert!(is_safe_port(good_port));
-            let yaml = format!("server:\n  port: {good_port}\n");
-            let parsed = parse_config_str(&yaml, None).expect("safe port must be accepted");
-            assert_eq!(parsed.server.port, good_port);
-        }
-        assert!(!is_safe_port(80));
-        assert!(!is_safe_port(1023));
-        assert!(!is_safe_port(49152));
-        assert!(!is_safe_port(65535));
-    }
-
-    #[test]
-    fn path_prefix_normalization_validation_and_stealth_default() {
-        // Normalization: leading slash added, trailing slashes removed
-        let cfg = parse_config_str(
-            "server:\n  path_prefix: \"v/0123456789abcdef0123456789abcdef/\"\n",
-            None,
-        )
-        .expect("valid relative path_prefix");
-        assert_eq!(
-            cfg.server.path_prefix,
-            "/v/0123456789abcdef0123456789abcdef"
+    fn legacy_v2_server_block_loads_silently_and_migrates_allow_remote_stop() {
+        let legacy_yaml = r#"
+server:
+  host: "0.0.0.0"
+  port: 8787
+  public_url: "https://legacy-host.tail1234.ts.net"
+  path_prefix: "/v/0123456789abcdef0123456789abcdef"
+  stealth_mode: true
+  auth_token: "legacy-token-value"
+  allow_remote_stop: false
+  rate_limit:
+    max_auth_failures: 3
+    lockout_seconds: 120
+security:
+  allow_remote_start: true
+modules:
+  git: true
+  bmad: false
+"#;
+        let parsed = parse_config_str(legacy_yaml, None)
+            .expect("legacy v2 config with server block must load without error");
+        assert!(
+            !parsed.security.allow_remote_stop,
+            "legacy server.allow_remote_stop must fall back into security.allow_remote_stop"
         );
-        assert!(cfg.server.stealth_mode);
+        assert!(parsed.security.allow_remote_start);
+        assert!(!parsed.modules.bmad);
 
-        // Explicit stealth_mode: false and empty path_prefix omitted on YAML serialization
-        let cfg_no_stealth = parse_config_str(
-            "server:\n  path_prefix: \"\"\n  stealth_mode: false\n",
-            None,
-        )
-        .expect("empty prefix + stealth false");
-        assert_eq!(cfg_no_stealth.server.path_prefix, "");
-        assert!(!cfg_no_stealth.server.stealth_mode);
-        let yaml_out = config_to_yaml(&cfg_no_stealth).expect("serialize");
-        assert!(!yaml_out.contains("path_prefix"));
-        assert!(yaml_out.contains("stealth_mode: false"));
-
-        // Non-empty path_prefix is serialized
-        let yaml_with_prefix = config_to_yaml(&cfg).expect("serialize with prefix");
-        assert!(yaml_with_prefix.contains("path_prefix: /v/0123456789abcdef0123456789abcdef"));
-        assert!(yaml_with_prefix.contains("stealth_mode: true"));
-
-        // Boundary length: 128 chars allowed, 129 rejected
-        let max_valid = format!("/{}", "a".repeat(127));
-        assert_eq!(max_valid.len(), 128);
-        assert_eq!(normalize_path_prefix(&max_valid).unwrap(), max_valid);
-        let too_long = format!("/{}", "a".repeat(128));
-        assert!(normalize_path_prefix(&too_long).is_err());
-
-        // Invalid prefixes rejected
-        for bad in [
-            "/v/../admin",
-            "..",
-            "/v/with space",
-            " /v/leading-space",
-            "/v/tab\there",
-            "/v/newline\nhere",
-            "/v/ctrl\x07char",
-            "/v/query?x=1",
-            "/v/dot.segment",
-            "/v//double-slash",
+        // Serializing the loaded config must not emit any legacy HTTP/Tailscale keys.
+        let yaml_out = config_to_yaml(&parsed).expect("serialize cleaned config");
+        assert!(yaml_out.contains("allow_remote_stop: false"));
+        assert!(yaml_out.contains("allow_remote_start: true"));
+        for forbidden in [
+            "server:",
+            "host:",
+            "port:",
+            "public_url",
+            "path_prefix",
+            "stealth_mode",
+            "auth_token",
+            "rate_limit",
         ] {
             assert!(
-                normalize_path_prefix(bad).is_err(),
-                "expected invalid path_prefix to be rejected: {bad:?}"
+                !yaml_out.contains(forbidden),
+                "serialized YAML must not contain legacy key {forbidden:?}:\n{yaml_out}"
             );
         }
+
+        // Explicit security.allow_remote_stop takes precedence over legacy server.allow_remote_stop.
+        let precedence_yaml = r#"
+server:
+  allow_remote_stop: false
+  port: 99999
+  host: ""
+security:
+  allow_remote_stop: true
+"#;
+        let precedence_cfg = parse_config_str(precedence_yaml, None)
+            .expect("legacy invalid HTTP values must be ignored");
+        assert!(precedence_cfg.security.allow_remote_stop);
     }
 
     #[test]
@@ -1312,12 +1090,13 @@ deepseek:
     fn strips_utf8_bom_and_expands_env_and_tilde() {
         let tmp = TempDir::new().expect("tempdir");
         let cfg_file = tmp.path().join("config.yaml");
-        let bom_yaml = "\u{feff}server:\n  port: 9090\n  public_url: \"https://example.ts.net/\"\n";
+        let bom_yaml =
+            "\u{feff}security:\n  allow_remote_stop: false\n  allow_remote_start: true\n";
         fs::write(&cfg_file, bom_yaml).expect("write bom yaml");
 
         let loaded = load_config(Some(&cfg_file)).expect("load config with BOM");
-        assert_eq!(loaded.server.port, 9090);
-        assert_eq!(loaded.server.public_url, "https://example.ts.net");
+        assert!(!loaded.security.allow_remote_stop);
+        assert!(loaded.security.allow_remote_start);
 
         // Tilde expansion
         let expanded_tilde = expand_path("~/.vergil/config.yaml");
@@ -1346,7 +1125,7 @@ deepseek:
 
         // 1. Explicit wins over VERGIL_CONFIG and ./config.yaml
         let cwd_cfg = cwd_dir.join("config.yaml");
-        fs::write(&cwd_cfg, "server:\n  port: 8000\n").expect("write cwd config");
+        fs::write(&cwd_cfg, "security:\n  allow_remote_stop: true\n").expect("write cwd config");
         let resolved = find_config_path_with(
             Some(&explicit),
             Some(&env_path.to_string_lossy()),
@@ -1377,24 +1156,17 @@ deepseek:
         let tmp = TempDir::new().expect("tempdir");
         let watch_dir = tmp.path().join("projects");
         fs::create_dir_all(&watch_dir).expect("mkdir watch_dir");
+        let runner_cwd = path_to_posix(&watch_dir.join("demo-app"));
         let target = tmp.path().join("nested").join("config.yaml");
 
         let mut cfg = VergilConfig::default();
-        cfg.server.host = "0.0.0.0".to_string();
-        cfg.server.port = 8899;
-        cfg.server.public_url = "https://pc.tailnet.ts.net".to_string();
-        cfg.server.auth_token = "abc123token".to_string();
-        cfg.server.allow_remote_stop = false;
-        cfg.server.rate_limit = RateLimitConfig {
-            max_auth_failures: 3,
-            lockout_seconds: 120,
-        };
+        cfg.security.allow_remote_stop = false;
         cfg.security.allow_remote_start = true;
         cfg.project_runners.insert(
             "demo-app".to_string(),
             ProjectRunnerConfig {
                 command: vec!["powershell".to_string(), "-File".to_string(), "run.ps1".to_string()],
-                cwd: Some("C:/Projects/demo-app".to_string()),
+                cwd: Some(runner_cwd),
             },
         );
         cfg.watch_roots = vec![resolve_path_non_strict(&watch_dir)];
@@ -1413,7 +1185,7 @@ deepseek:
         assert_eq!(saved_path, target);
 
         // Overwrite existing file atomically (important on Windows)
-        cfg.server.port = 8900;
+        cfg.security.allow_remote_stop = true;
         save_config(&cfg, &target).expect("save overwrite");
 
         // Ensure no leftover .tmp files in directory
@@ -1425,7 +1197,6 @@ deepseek:
         assert!(leftovers.is_empty(), "leftover tmp files found: {leftovers:?}");
 
         let reloaded = load_config(Some(&target)).expect("reload config");
-        assert_eq!(reloaded.server, cfg.server);
         assert_eq!(reloaded.security, cfg.security);
         assert_eq!(reloaded.project_runners, cfg.project_runners);
         assert_eq!(reloaded.watch_roots, cfg.watch_roots);

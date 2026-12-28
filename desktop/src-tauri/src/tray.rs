@@ -18,26 +18,32 @@ const MENU_ID_AUTOSTART: &str = "toggle_autostart";
 const MENU_ID_OPEN_LOG: &str = "open_log";
 const MENU_ID_QUIT: &str = "quit";
 
-/// Format the non-clickable tray status header line.
-pub fn format_status_label(bind_addr: Option<&str>) -> String {
-    match bind_addr.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(addr) => format!("Vergil — Çalışıyor ({addr})"),
-        None => "Vergil — Yapılandırma eksik".to_string(),
+/// Format the non-clickable tray status header line for pure P2P mode.
+pub fn format_status_label(running: bool) -> String {
+    if running {
+        "Vergil — P2P Hazır".to_string()
+    } else {
+        "Vergil — P2P Kapalı".to_string()
     }
 }
 
-/// Format the tray status header line, reflecting a server startup error when present.
-pub fn format_status_label_with_error(
-    bind_addr: Option<&str>,
-    server_error: Option<&str>,
-) -> String {
-    if let Some(addr) = bind_addr.map(str::trim).filter(|s| !s.is_empty()) {
-        return format!("Vergil — Çalışıyor ({addr})");
+/// Format the tray status header line, reflecting a P2P startup/runtime error when present.
+pub fn format_status_label_with_error(running: bool, server_error: Option<&str>) -> String {
+    if running {
+        return "Vergil — P2P Hazır".to_string();
     }
-    if server_error.map(str::trim).is_some_and(|s| !s.is_empty()) {
-        return "Vergil — Sunucu başlatılamadı".to_string();
+    if let Some(err) = server_error.map(str::trim).filter(|s| !s.is_empty()) {
+        let single_line = err.split_whitespace().collect::<Vec<_>>().join(" ");
+        let truncated: String = if single_line.chars().count() > 72 {
+            let mut s: String = single_line.chars().take(71).collect();
+            s.push('…');
+            s
+        } else {
+            single_line
+        };
+        return format!("Vergil — P2P Hatası: {truncated}");
     }
-    format_status_label(None)
+    format_status_label(false)
 }
 
 /// Live handles to the tray icon and dynamic menu items for runtime status/autostart updates.
@@ -59,18 +65,8 @@ impl<R: Runtime> Clone for TrayHandles<R> {
 
 impl<R: Runtime> TrayHandles<R> {
     /// Update tray status label, tooltip, and green/crimson status icon.
-    pub fn update_server_status(&self, bind_addr: Option<&str>) {
-        self.update_server_status_with_error(bind_addr, None);
-    }
-
-    /// Update tray status label, tooltip, and green/crimson status icon with optional error context.
-    pub fn update_server_status_with_error(
-        &self,
-        bind_addr: Option<&str>,
-        server_error: Option<&str>,
-    ) {
-        let label = format_status_label_with_error(bind_addr, server_error);
-        let running = bind_addr.map(str::trim).is_some_and(|s| !s.is_empty());
+    pub fn update_p2p_status(&self, running: bool, server_error: Option<&str>) {
+        let label = format_status_label_with_error(running, server_error);
         let _ = self.status_item.set_text(&label);
         let _ = self.tray_icon.set_tooltip(Some(&label));
         let _ = self.tray_icon.set_icon(Some(build_tray_icon(running)));
@@ -88,18 +84,13 @@ impl<R: Runtime> TrayHandles<R> {
 }
 
 /// Refresh the tray status text, tooltip, and icon from Tauri managed state.
-pub fn update_tray_server_status<R: Runtime>(app: &AppHandle<R>, bind_addr: Option<&str>) {
-    update_tray_server_status_with_error(app, bind_addr, None);
-}
-
-/// Refresh the tray status text, tooltip, and icon from Tauri managed state with optional error.
-pub fn update_tray_server_status_with_error<R: Runtime>(
+pub fn update_tray_p2p_status<R: Runtime>(
     app: &AppHandle<R>,
-    bind_addr: Option<&str>,
+    running: bool,
     server_error: Option<&str>,
 ) {
     if let Some(handles) = app.try_state::<TrayHandles<R>>() {
-        handles.update_server_status_with_error(bind_addr, server_error);
+        handles.update_p2p_status(running, server_error);
     }
 }
 
@@ -149,17 +140,17 @@ fn open_path_in_default_app(path: &Path) -> std::io::Result<()> {
 }
 
 /// Build the Tauri system tray icon and menu for the running app and register [`TrayHandles`].
-pub fn setup_tray(app: &App, bind_addr: Option<&str>) -> tauri::Result<TrayHandles> {
-    setup_tray_with_error(app, bind_addr, None)
+pub fn setup_tray(app: &App, running: bool) -> tauri::Result<TrayHandles> {
+    setup_tray_with_error(app, running, None)
 }
 
 /// Build the Tauri system tray icon and menu with optional startup error context.
 pub fn setup_tray_with_error(
     app: &App,
-    bind_addr: Option<&str>,
+    running: bool,
     server_error: Option<&str>,
 ) -> tauri::Result<TrayHandles> {
-    let status_label = format_status_label_with_error(bind_addr, server_error);
+    let status_label = format_status_label_with_error(running, server_error);
     let initial_autostart = match autostart::is_enabled() {
         Ok(enabled) => enabled,
         Err(err) => {
@@ -203,7 +194,6 @@ pub fn setup_tray_with_error(
     )?;
 
     let autostart_handle = autostart_item.clone();
-    let running = bind_addr.map(str::trim).is_some_and(|s| !s.is_empty());
     let icon = build_tray_icon(running);
 
     let tray_icon = TrayIconBuilder::with_id(TRAY_ID)
@@ -365,18 +355,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_status_label_handles_running_and_missing_config() {
+    fn format_status_label_handles_p2p_ready_stopped_and_error() {
+        assert_eq!(format_status_label(true), "Vergil — P2P Hazır");
+        assert_eq!(format_status_label(false), "Vergil — P2P Kapalı");
         assert_eq!(
-            format_status_label(Some("127.0.0.1:8787")),
-            "Vergil — Çalışıyor (127.0.0.1:8787)"
+            format_status_label_with_error(true, Some("ignored when running")),
+            "Vergil — P2P Hazır"
         );
         assert_eq!(
-            format_status_label(None),
-            "Vergil — Yapılandırma eksik"
+            format_status_label_with_error(false, Some("QUIC bind failed")),
+            "Vergil — P2P Hatası: QUIC bind failed"
         );
         assert_eq!(
-            format_status_label(Some("   ")),
-            "Vergil — Yapılandırma eksik"
+            format_status_label_with_error(false, Some("   ")),
+            "Vergil — P2P Kapalı"
         );
     }
 

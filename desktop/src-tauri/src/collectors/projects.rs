@@ -2259,7 +2259,7 @@ impl ProjectCollector {
         let has_ralph = proj.ralph_dir.as_ref().is_some_and(|p| p.is_dir());
         let (stop_exists, stop_remote, _) = inspect_stop_md(&proj.path.join(".verify").join("ralph"));
         let has_non_vergil_stop = stop_exists && !stop_remote;
-        let allow_remote_stop = self.config.server.allow_remote_stop;
+        let allow_remote_stop = self.config.security.allow_remote_stop;
 
         let can_start = self.config.security.allow_remote_start
             && self.config.project_runners.contains_key(&proj.slug)
@@ -2440,7 +2440,7 @@ impl ProjectCollector {
         mode: &str,
         confirm_slug: Option<&str>,
     ) -> Result<StopResponse, ProjectError> {
-        if !self.config.server.allow_remote_stop {
+        if !self.config.security.allow_remote_stop {
             return Err(ProjectError::action(
                 403,
                 "remote_stop_disabled",
@@ -2612,7 +2612,7 @@ mod tests {
             ..VergilConfig::default()
         };
         cfg.cache_ttl_seconds.project_scan = 30;
-        cfg.server.allow_remote_stop = true;
+        cfg.security.allow_remote_stop = true;
         cfg.security.allow_remote_start = false;
         cfg
     }
@@ -3427,7 +3427,7 @@ stories:
         // allow_remote_stop: false forces all stop capability flags to false even when RUNNING
         *agent_alive.lock().unwrap() = true;
         let mut cfg_no_stop = cfg;
-        cfg_no_stop.server.allow_remote_stop = false;
+        cfg_no_stop.security.allow_remote_stop = false;
         let collector_no_stop = ProjectCollector::with_hooks(
             Arc::new(cfg_no_stop),
             Arc::new(|| 10.0),

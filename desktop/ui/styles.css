@@ -18,16 +18,9 @@
   --accent-border: rgba(217, 119, 6, 0.42);
 
   --green: #10b981;
-  --green-bg: rgba(16, 185, 129, 0.1);
-  --green-border: rgba(16, 185, 129, 0.36);
-
   --amber: #d97706;
-  --amber-bg: rgba(217, 119, 6, 0.14);
-  --amber-border: rgba(217, 119, 6, 0.42);
-
   --red: #d02f2f;
   --red-bg: rgba(208, 47, 47, 0.12);
-  --red-border: rgba(208, 47, 47, 0.45);
 
   --radius-sm: 8px;
   --radius-md: 10px;
@@ -414,7 +407,7 @@ input {
   padding: 13px 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -491,8 +484,8 @@ input {
 
 .btn-amber {
   background: transparent;
-  border-color: var(--accent-border);
-  color: var(--accent-hover);
+  border-color: var(--accent);
+  color: var(--text-heading);
 }
 
 .btn-amber:hover:not(:disabled) {
@@ -557,19 +550,6 @@ input {
   background: var(--surface-input);
   border-color: var(--accent-border);
   border-left: 3px solid var(--accent);
-  color: var(--text);
-}
-
-.notice-stack {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.notice-subtext {
-  margin: 4px 0 0;
   color: var(--text);
 }
 
@@ -667,7 +647,7 @@ input {
   min-width: 0;
 }
 
-/* Step 2: Tailscale Grid */
+/* Step 2: Live P2P Status, Pairing QR & Authorized Peers */
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -677,8 +657,8 @@ input {
 .kv-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: 4px;
+  padding: 9px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-input);
@@ -693,11 +673,20 @@ input {
   color: var(--text-muted);
 }
 
+.kv-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .kv-value {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-heading);
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .kv-value.tone-green {
@@ -728,108 +717,35 @@ input {
   overflow-wrap: anywhere;
 }
 
-.exposure-mode-banner {
+.p2p-qr-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-input);
-  min-width: 0;
+  gap: 11px;
+  padding-top: 2px;
 }
 
-.exposure-mode-banner.mode-serve {
-  background: var(--surface-input);
-  border-color: var(--border);
-  border-left: 3px solid var(--green);
-}
-
-.exposure-mode-banner.mode-funnel {
-  background: var(--surface-input);
-  border-color: var(--accent-border);
-  border-left: 3px solid var(--accent);
-}
-
-.exposure-mode-banner.mode-off {
-  background: var(--surface-input);
-  border-color: var(--border);
-}
-
-.exposure-mode-head {
+.p2p-qr-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  min-width: 0;
+  gap: 10px;
 }
 
-.port-target-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-heading);
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.exposure-mode-desc {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-
-.exposure-mode-banner.mode-off .exposure-mode-desc {
-  color: var(--text-muted);
-}
-
-.funnel-confirm {
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  background: var(--surface-input);
-  border: 1px solid var(--accent-border);
-  border-left: 3px solid var(--accent);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.funnel-confirm-warning {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.45;
-  color: var(--text-heading);
-  overflow-wrap: anywhere;
-}
-
-.funnel-confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-/* Step 3: QR Code Layout */
 .qr-layout {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 16px;
   align-items: center;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-input);
 }
 
 .qr-frame {
   padding: 12px;
   border-radius: var(--radius-lg);
-  background: #faf6eb;
+  background: #ffffff;
   border: 1px solid var(--border-strong);
   display: flex;
   align-items: center;
@@ -856,7 +772,7 @@ input {
 .qr-details {
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 9px;
   min-width: 0;
 }
 
@@ -870,37 +786,83 @@ input {
   color: var(--text-heading);
 }
 
-.copy-field {
+.p2p-peers-section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   min-width: 0;
 }
 
-.copy-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-heading);
-}
-
-.copy-row {
+.peers-header {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
-.copy-value {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 9px;
+.peers-empty {
+  margin: 0;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-input);
-  font-family: var(--font-mono);
   font-size: 12px;
-  color: var(--text);
+  color: var(--text-muted);
+}
+
+.peer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.peer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  min-width: 0;
+}
+
+.peer-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.peer-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-heading);
   overflow-wrap: anywhere;
+}
+
+.peer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.peer-id-code {
+  font-family: var(--font-mono);
+  color: var(--text);
 }
 
 /* Settings Form */
@@ -908,12 +870,6 @@ input {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.form-grid-2 {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 10px;
 }
 
 .form-grid-3 {
@@ -1024,7 +980,7 @@ input {
   min-width: 0;
 }
 
-/* Settings Subsections (e.g. DeepSeek Ledger Paths) */
+/* Settings Subsections (DeepSeek Ledger Paths) */
 .settings-subsection {
   display: flex;
   flex-direction: column;
@@ -1059,53 +1015,6 @@ input {
   margin: 0;
   font-size: 12px;
   color: var(--text-muted);
-}
-
-/* Token Box */
-.token-box {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface-input);
-}
-
-.token-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.token-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.regen-confirm {
-  padding: 9px 11px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--red);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.regen-warning {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-heading);
-}
-
-.regen-confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 /* Modules 2-column grid */
@@ -1430,7 +1339,6 @@ input {
 
   .kv-grid,
   .modules-grid,
-  .form-grid-2,
   .form-grid-3,
   .stats-cards-grid {
     grid-template-columns: 1fr;
