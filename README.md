@@ -6,7 +6,7 @@
 
 **English** | [Türkçe](README.tr.md)
 
-[![GitHub Release](https://img.shields.io/github/v/release/osgalaksirehberi/Vergil?style=flat-square)](https://github.com/osgalaksirehberi/Vergil/releases/latest)
+[![GitHub Release](https://img.shields.io/github/v/release/OtostopcununGalaksiRehberi/Vergil?style=flat-square)](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Desktop: Tauri 2 + Rust](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust-orange?style=flat-square)](#desktop-desktopsrc-tauri)
 [![Android: Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square)](#android-android)
@@ -55,7 +55,7 @@ No source checkout, runtime installation, or compilation is required.
 
 ### 1. Windows Desktop (`vergil.exe`)
 
-1. Download the latest **`vergil.exe`** from [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest) and place it in a permanent folder (e.g. `C:\Tools\Vergil\`).
+1. Download the latest **`vergil.exe`** from [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) and place it in a permanent folder (e.g. `C:\Tools\Vergil\`).
 2. Launch **`vergil.exe`**. On first run, the dark-themed setup window opens automatically:
    - **Step 1 (`Setup & QR`):** Add your watched project folders and click **Quick Save** (automatically generates a 256-bit Bearer token and `/v/<32-hex>` secret path prefix).
    - **Step 2 (`Tailscale & Access Mode`):** Check Tailscale status and choose an access mode:
@@ -79,7 +79,7 @@ Get-FileHash .\vergil.exe -Algorithm SHA256
 
 ### 2. Android App (`vergil.apk`) & 4x2 Widget
 
-1. Install **`vergil.apk`** from [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest).
+1. Install **`vergil.apk`** from [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest).
 2. If using **Private Tailnet (`tailscale serve`)**, ensure the Tailscale app is connected to the same tailnet on your phone (not needed for Hardened Funnel).
 3. Open Vergil → **Settings → Scan QR** (or **Pair with QR** on first launch) and scan the desktop QR code.
 4. Long-press your home screen → **Widgets → Vergil (4x2)** to add the live dashboard widget.

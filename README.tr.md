@@ -6,7 +6,7 @@
 
 [English](README.md) | **Türkçe**
 
-[![GitHub Release](https://img.shields.io/github/v/release/osgalaksirehberi/Vergil?style=flat-square)](https://github.com/osgalaksirehberi/Vergil/releases/latest)
+[![GitHub Release](https://img.shields.io/github/v/release/OtostopcununGalaksiRehberi/Vergil?style=flat-square)](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Desktop: Tauri 2 + Rust](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust-orange?style=flat-square)](#masaüstü-desktopsrc-tauri)
 [![Android: Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square)](#android-android)
@@ -55,7 +55,7 @@ Kaynak kod klonlamanıza, çalışma zamanı kurmanıza veya derleme yapmanıza 
 
 ### 1. Windows PC Kurulumu (`vergil.exe`)
 
-1. [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirip kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
+1. [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirip kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
 2. **`vergil.exe`** dosyasına çift tıklayın. İlk açılışta koyu tema kurulum penceresi açılır:
    - **Adım 1 (`Kurulum & QR`):** İzlenen proje klasörlerini ekleyip **Hızlı Kaydet**'e basın (256-bit Bearer token ve `/v/<32-hex>` gizli yol öneki otomatik üretilir).
    - **Adım 2 (`Tailscale & Erişim Modu`):** Tailscale durumunu kontrol edip erişim modunu seçin:
@@ -79,7 +79,7 @@ Get-FileHash .\vergil.exe -Algorithm SHA256
 
 ### 2. Android Uygulaması (`vergil.apk`) & 4x2 Widget
 
-1. [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest) sayfasından **`vergil.apk`** dosyasını telefonunuza kurun.
+1. [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından **`vergil.apk`** dosyasını telefonunuza kurun.
 2. **Özel Ağ Modu (`tailscale serve`)** kullanıyorsanız telefonunuzdaki Tailscale uygulamasının aynı tailnet oturumuna bağlı olduğundan emin olun (Sertleştirilmiş Funnel modunda telefonda Tailscale gerekmez).
 3. Vergil'i açın → **Ayarlar → QR Tara** (veya ilk açılışta **QR ile Eşleştir**) ile masaüstündeki QR kodu okutun.
 4. Ana ekranda boş bir alana uzun basıp **Widget'lar → Vergil (4x2)** bileşenini ekleyin.

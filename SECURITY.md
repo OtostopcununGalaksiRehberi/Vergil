@@ -26,7 +26,7 @@ Please **do not** report security vulnerabilities through public GitHub issues, 
 Instead, report vulnerabilities privately through GitHub's Private Vulnerability Reporting workflow:
 
 1. Navigate to the repository's **Security → Advisories** tab.
-2. Click **Report a vulnerability** (or open directly at <https://github.com/osgalaksirehberi/Vergil/security/advisories/new>).
+2. Click **Report a vulnerability** (or open directly at <https://github.com/OtostopcununGalaksiRehberi/Vergil/security/advisories/new>).
 3. Include a clear description of the issue, affected version, reproduction steps or proof of concept, and potential impact.
 
 Please remove any real Bearer tokens, secret path prefixes, API keys, or personal Tailscale hostnames before submitting reports or logs. We aim to acknowledge reports promptly and coordinate a fix and disclosure timeline with the reporter.
