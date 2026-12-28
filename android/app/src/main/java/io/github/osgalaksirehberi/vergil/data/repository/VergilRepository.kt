@@ -15,6 +15,10 @@ import io.github.osgalaksirehberi.vergil.data.model.StopResponse
 import io.github.osgalaksirehberi.vergil.data.model.VergilJson
 import io.github.osgalaksirehberi.vergil.data.network.ApiResult
 import io.github.osgalaksirehberi.vergil.data.network.VergilApiClient
+import io.github.osgalaksirehberi.vergil.data.p2p.P2pError
+import io.github.osgalaksirehberi.vergil.data.p2p.P2pPairedNodeResult
+import io.github.osgalaksirehberi.vergil.data.p2p.UniFfiVergilP2pClient
+import io.github.osgalaksirehberi.vergil.data.p2p.VergilP2pClient
 import io.github.osgalaksirehberi.vergil.widget.VergilWidget
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.Json
@@ -44,6 +48,13 @@ data class ConnectionTestResult(
     val errorMessage: String? = null,
 )
 
+data class P2pPairResult(
+    val ok: Boolean,
+    val pairedNode: P2pPairedNodeResult? = null,
+    val latencyMs: Long = 0L,
+    val errorMessage: String? = null,
+)
+
 interface StatsDataSource {
     suspend fun getCachedStats(range: StatsRange): Pair<StatsResponse, Long>?
     suspend fun fetchStats(range: StatsRange): StatsLoadResult
@@ -53,6 +64,7 @@ class VergilRepository(
     private val appContext: Context,
     private val apiClient: VergilApiClient,
     private val preferences: VergilPreferences,
+    private val p2pClient: VergilP2pClient = UniFfiVergilP2pClient(),
     private val json: Json = VergilJson.instance,
 ) : StatsDataSource {
     val settingsFlow: Flow<VergilSettings> = preferences.settingsFlow
@@ -94,6 +106,66 @@ class VergilRepository(
         return decoded to cached.savedAtMs
     }
 
+    suspend fun pairWithP2pQr(
+        nodeId: String,
+        relayUrl: String?,
+        directAddrs: List<String>,
+        pairToken: String,
+        deviceName: String,
+    ): P2pPairResult {
+        val existingSecret = preferences.getSettings().p2pClientSecretKeyHex.trim()
+        val secretKeyHex = if (existingSecret.isNotEmpty()) {
+            existingSecret
+        } else {
+            val generated = p2pClient.generateSecretKeyHex().getOrElse { err ->
+                return P2pPairResult(
+                    ok = false,
+                    errorMessage = mapP2pFailure(err).message,
+                )
+            }
+            preferences.ensureP2pClientSecretKey { generated }
+        }
+
+        val startNs = System.nanoTime()
+        val pairResult = p2pClient.pairNode(
+            secretKeyHex = secretKeyHex,
+            endpointId = nodeId,
+            directAddrs = directAddrs,
+            relayUrl = relayUrl,
+            pairToken = pairToken,
+            deviceName = deviceName,
+        )
+        val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+
+        return pairResult.fold(
+            onSuccess = { paired ->
+                preferences.saveP2pConnection(
+                    nodeId = paired.nodeId.ifBlank { nodeId },
+                    relayUrl = relayUrl,
+                    directAddrs = directAddrs,
+                    clientSecretKeyHex = secretKeyHex,
+                )
+                try {
+                    fetchOverview(updateWidget = true)
+                } catch (_: Exception) {
+                    // Non-fatal: widget and overview cache will catch up on next sync
+                }
+                P2pPairResult(
+                    ok = true,
+                    pairedNode = paired,
+                    latencyMs = latencyMs,
+                )
+            },
+            onFailure = { err ->
+                P2pPairResult(
+                    ok = false,
+                    latencyMs = latencyMs,
+                    errorMessage = mapP2pFailure(err).message,
+                )
+            },
+        )
+    }
+
     suspend fun fetchOverview(updateWidget: Boolean = true): OverviewLoadResult {
         val settings = preferences.getSettings()
         if (!settings.isConfigured) {
@@ -107,7 +179,20 @@ class VergilRepository(
             )
         }
 
-        return when (val result = apiClient.getOverview(settings.serverUrl, settings.authToken)) {
+        val result = if (settings.isP2pMode()) {
+            executeP2pJsonCall<OverviewResponse> {
+                p2pClient.overview(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                )
+            }
+        } else {
+            apiClient.getOverview(settings.serverUrl, settings.authToken)
+        }
+
+        return when (result) {
             is ApiResult.Success -> {
                 val nowMs = System.currentTimeMillis()
                 preferences.saveCachedOverview(result.rawJson, nowMs)
@@ -142,7 +227,19 @@ class VergilRepository(
                 isUnauthorized = true,
             )
         }
-        return apiClient.getProjectDetail(settings.serverUrl, settings.authToken, slug)
+        return if (settings.isP2pMode()) {
+            executeP2pJsonCall<ProjectDetailResponse> {
+                p2pClient.projectDetail(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                    slug = slug,
+                )
+            }
+        } else {
+            apiClient.getProjectDetail(settings.serverUrl, settings.authToken, slug)
+        }
     }
 
     suspend fun stopProject(
@@ -157,12 +254,26 @@ class VergilRepository(
                 isUnauthorized = true,
             )
         }
-        val result = apiClient.postProjectStop(
-            baseUrl = settings.serverUrl,
-            token = settings.authToken,
-            slug = slug,
-            request = StopRequest(mode = mode, confirmSlug = confirmSlug),
-        )
+        val result = if (settings.isP2pMode()) {
+            executeP2pJsonCall<StopResponse> {
+                p2pClient.stopProject(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                    slug = slug,
+                    mode = mode,
+                    confirmSlug = confirmSlug,
+                )
+            }
+        } else {
+            apiClient.postProjectStop(
+                baseUrl = settings.serverUrl,
+                token = settings.authToken,
+                slug = slug,
+                request = StopRequest(mode = mode, confirmSlug = confirmSlug),
+            )
+        }
         if (result is ApiResult.Success) {
             // Refresh overview cache in background so widget reflects new state promptly
             try {
@@ -182,11 +293,23 @@ class VergilRepository(
                 isUnauthorized = true,
             )
         }
-        val result = apiClient.postProjectStart(
-            baseUrl = settings.serverUrl,
-            token = settings.authToken,
-            slug = slug,
-        )
+        val result = if (settings.isP2pMode()) {
+            executeP2pJsonCall<StartResponse> {
+                p2pClient.startProject(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                    slug = slug,
+                )
+            }
+        } else {
+            apiClient.postProjectStart(
+                baseUrl = settings.serverUrl,
+                token = settings.authToken,
+                slug = slug,
+            )
+        }
         if (result is ApiResult.Success) {
             try {
                 fetchOverview(updateWidget = true)
@@ -210,7 +333,21 @@ class VergilRepository(
             )
         }
 
-        return when (val result = apiClient.getStats(settings.serverUrl, settings.authToken, range)) {
+        val result = if (settings.isP2pMode()) {
+            executeP2pJsonCall<StatsResponse> {
+                p2pClient.stats(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                    range = range.apiValue,
+                )
+            }
+        } else {
+            apiClient.getStats(settings.serverUrl, settings.authToken, range)
+        }
+
+        return when (result) {
             is ApiResult.Success -> {
                 val nowMs = System.currentTimeMillis()
                 preferences.saveCachedStats(range, result.rawJson, nowMs)
@@ -248,11 +385,108 @@ class VergilRepository(
         }
     }
 
+    suspend fun testCurrentConnection(): ConnectionTestResult {
+        val settings = preferences.getSettings()
+        if (!settings.isConfigured) {
+            return ConnectionTestResult(
+                ok = false,
+                errorMessage = "Sunucu bağlantısı yapılandırılmadı.",
+            )
+        }
+
+        return if (settings.isP2pMode()) {
+            val res = executeP2pJsonCall<HealthResponse> {
+                p2pClient.health(
+                    secretKeyHex = settings.p2pClientSecretKeyHex,
+                    endpointId = settings.p2pNodeId,
+                    directAddrs = settings.p2pDirectAddrs,
+                    relayUrl = settings.p2pRelayUrl.ifBlank { null },
+                )
+            }
+            when (res) {
+                is ApiResult.Success -> ConnectionTestResult(
+                    ok = res.data.ok,
+                    latencyMs = res.latencyMs,
+                    health = res.data,
+                )
+                is ApiResult.Failure -> ConnectionTestResult(
+                    ok = false,
+                    errorMessage = res.message,
+                )
+            }
+        } else {
+            testConnection(settings.serverUrl, settings.authToken)
+        }
+    }
+
     suspend fun refreshWidgetsSafely() {
         try {
             VergilWidget().updateAll(appContext)
         } catch (_: Exception) {
             // Non-fatal if no widgets are placed or Glance is busy
         }
+    }
+
+    private fun VergilSettings.isP2pMode(): Boolean =
+        transportMode == VergilSettings.TRANSPORT_MODE_P2P
+
+    private suspend inline fun <reified T> executeP2pJsonCall(
+        call: () -> Result<String>,
+    ): ApiResult<T> {
+        val startNs = System.nanoTime()
+        val result = call()
+        val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+
+        return result.fold(
+            onSuccess = { rawJson ->
+                try {
+                    ApiResult.Success(
+                        data = json.decodeFromString<T>(rawJson),
+                        rawJson = rawJson,
+                        latencyMs = latencyMs,
+                    )
+                } catch (ex: Exception) {
+                    ApiResult.Failure(
+                        message = "Sunucu yanıtı çözümlenemedi: ${ex.message ?: "geçersiz JSON"}",
+                    )
+                }
+            },
+            onFailure = { err -> mapP2pFailure(err) },
+        )
+    }
+
+    private fun mapP2pFailure(err: Throwable): ApiResult.Failure = when (err) {
+        is P2pError.ProtocolError -> {
+            val upper = err.detail.uppercase()
+            when {
+                upper.contains("UNAUTHORIZED") -> ApiResult.Failure(
+                    message = "Yetkisiz P2P erişimi. Lütfen QR ile yeniden eşleştirin.",
+                    isUnauthorized = true,
+                )
+                upper.contains("RATE_LIMITED") -> ApiResult.Failure(
+                    message = err.detail,
+                    isRateLimited = true,
+                )
+                else -> ApiResult.Failure(message = err.detail)
+            }
+        }
+        is P2pError.Timeout -> ApiResult.Failure(
+            message = "PC düğümüne P2P bağlantısı zaman aşımına uğradı.",
+            isNetworkError = true,
+        )
+        is P2pError.ConnectionFailed -> ApiResult.Failure(
+            message = "PC düğümüne P2P ile ulaşılamıyor.",
+            isNetworkError = true,
+        )
+        is P2pError.InvalidEndpoint -> ApiResult.Failure(
+            message = "Geçersiz P2P bağlantı bilgisi: ${err.detail}",
+        )
+        is P2pError.NativeBridgeFailure -> ApiResult.Failure(
+            message = "P2P bağlantı modülü hatası: ${err.detail}",
+        )
+        else -> ApiResult.Failure(
+            message = err.message ?: "Beklenmeyen P2P bağlantı hatası.",
+            isNetworkError = true,
+        )
     }
 }

@@ -6133,6 +6133,8 @@ dependencies = [
 name = "vergil-mobile-ffi"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.3.4",
+ "hex",
  "iroh",
  "thiserror 2.0.27",
  "tokio",

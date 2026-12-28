@@ -1,8 +1,10 @@
 package io.github.osgalaksirehberi.vergil.ui.settings
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.osgalaksirehberi.vergil.data.model.QrP2pPairingPayload
 import io.github.osgalaksirehberi.vergil.data.model.QrParseResult
 import io.github.osgalaksirehberi.vergil.data.model.QrPairingParser
 import io.github.osgalaksirehberi.vergil.data.repository.VergilRepository
@@ -102,6 +104,15 @@ class SettingsViewModel(
 
     fun onQrScanned(rawValue: String) {
         when (val parsed = QrPairingParser.parse(rawValue)) {
+            is QrParseResult.P2pSuccess -> {
+                _uiState.update {
+                    it.copy(
+                        statusMessage = "P2P QR okundu, cihaz eşleştiriliyor...",
+                        statusIsError = false,
+                    )
+                }
+                pairWithP2pQr(parsed.payload)
+            }
             is QrParseResult.Success -> {
                 val url = parsed.payload.url
                 val token = parsed.payload.token
@@ -161,6 +172,36 @@ class SettingsViewModel(
         saveAndTestConnection(normalizedUrl, cleanToken)
     }
 
+    private fun pairWithP2pQr(payload: QrP2pPairingPayload) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTesting = true) }
+            val result = repository.pairWithP2pQr(
+                nodeId = payload.nodeId,
+                relayUrl = payload.relayUrl,
+                directAddrs = payload.directAddrs,
+                pairToken = payload.pairToken,
+                deviceName = buildDeviceName(),
+            )
+            if (result.ok) {
+                _uiState.update {
+                    it.copy(
+                        isTesting = false,
+                        statusMessage = "P2P eşleştirme başarılı (${result.latencyMs} ms)",
+                        statusIsError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isTesting = false,
+                        statusMessage = result.errorMessage ?: "P2P eşleştirme başarısız.",
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
     private fun saveAndTestConnection(url: String, token: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isTesting = true) }
@@ -191,6 +232,19 @@ class SettingsViewModel(
                 }
             }
         }
+    }
+
+    private fun buildDeviceName(): String {
+        val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+        val model = Build.MODEL?.trim().orEmpty()
+        val combined = when {
+            manufacturer.isEmpty() && model.isEmpty() -> "Android"
+            manufacturer.isEmpty() -> model
+            model.isEmpty() -> manufacturer
+            model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }
+        return combined.ifBlank { "Android" }
     }
 
     fun selectDetailInterval(seconds: Int) {

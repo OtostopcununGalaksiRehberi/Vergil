@@ -9,6 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.vergil_mobile_ffi.InternalException
+import uniffi.vergil_mobile_ffi.PairedNodeInfo
 import uniffi.vergil_mobile_ffi.PongInfo
 import uniffi.vergil_mobile_ffi.VergilFfiException
 
@@ -20,6 +21,150 @@ class VergilP2pBridgeTest {
         val relayUrl: String?,
         val timeoutMs: ULong,
     )
+
+    private class FakeNativeBindings : NativeP2pBindings {
+        var keyGenHandler: () -> String = { "a".repeat(64) }
+        var pingHandler: (String, List<String>, String?, ULong) -> PongInfo = { _, _, _, _ ->
+            PongInfo("3.0", 1_000UL, 10UL)
+        }
+        var pairHandler: (String, String, List<String>, String?, String, String, ULong) -> PairedNodeInfo =
+            { _, endpointId, _, _, _, deviceName, _ ->
+                PairedNodeInfo(nodeId = endpointId, peerId = "peer-1", deviceName = deviceName)
+            }
+        var healthHandler: (String, String, List<String>, String?, ULong) -> String = { _, _, _, _, _ ->
+            """{"ok":true}"""
+        }
+        var overviewHandler: (String, String, List<String>, String?, ULong) -> String = { _, _, _, _, _ ->
+            """{"generated_at":"2026-01-01T00:00:00Z","quotas":[],"projects":[]}"""
+        }
+        var detailHandler: (String, String, List<String>, String?, String, ULong) -> String =
+            { _, _, _, _, slug, _ -> """{"slug":"$slug"}""" }
+        var statsHandler: (String, String, List<String>, String?, String?, ULong) -> String =
+            { _, _, _, _, range, _ -> """{"range":"${range ?: "all"}"}""" }
+        var startHandler: (String, String, List<String>, String?, String, ULong) -> String =
+            { _, _, _, _, slug, _ -> """{"ok":true,"slug":"$slug"}""" }
+        var stopHandler: (String, String, List<String>, String?, String, String, String?, ULong) -> String =
+            { _, _, _, _, _, mode, _, _ -> """{"ok":true,"mode":"$mode","new_state":"STOPPING"}""" }
+
+        var invocations = 0
+
+        override fun generateSecretKeyHex(): String {
+            invocations += 1
+            return keyGenHandler()
+        }
+
+        override fun pingNode(
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            timeoutMs: ULong,
+        ): PongInfo {
+            invocations += 1
+            return pingHandler(endpointId, directAddrs, relayUrl, timeoutMs)
+        }
+
+        override fun pairNode(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            pairToken: String,
+            deviceName: String,
+            timeoutMs: ULong,
+        ): PairedNodeInfo {
+            invocations += 1
+            return pairHandler(
+                secretKeyHex,
+                endpointId,
+                directAddrs,
+                relayUrl,
+                pairToken,
+                deviceName,
+                timeoutMs,
+            )
+        }
+
+        override fun rpcHealth(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return healthHandler(secretKeyHex, endpointId, directAddrs, relayUrl, timeoutMs)
+        }
+
+        override fun rpcOverview(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return overviewHandler(secretKeyHex, endpointId, directAddrs, relayUrl, timeoutMs)
+        }
+
+        override fun rpcProjectDetail(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            slug: String,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return detailHandler(secretKeyHex, endpointId, directAddrs, relayUrl, slug, timeoutMs)
+        }
+
+        override fun rpcStats(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            range: String?,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return statsHandler(secretKeyHex, endpointId, directAddrs, relayUrl, range, timeoutMs)
+        }
+
+        override fun rpcStartProject(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            slug: String,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return startHandler(secretKeyHex, endpointId, directAddrs, relayUrl, slug, timeoutMs)
+        }
+
+        override fun rpcStopProject(
+            secretKeyHex: String,
+            endpointId: String,
+            directAddrs: List<String>,
+            relayUrl: String?,
+            slug: String,
+            mode: String,
+            confirmSlug: String?,
+            timeoutMs: ULong,
+        ): String {
+            invocations += 1
+            return stopHandler(
+                secretKeyHex,
+                endpointId,
+                directAddrs,
+                relayUrl,
+                slug,
+                mode,
+                confirmSlug,
+                timeoutMs,
+            )
+        }
+    }
 
     @Test
     fun `pingNode maps PongInfo and normalizes inputs on success`() = runTest {
@@ -251,5 +396,188 @@ class VergilP2pBridgeTest {
         }
 
         client.pingNode("node-1")
+    }
+
+    @Test
+    fun `generateSecretKeyHex trims result and handles empty or link failures`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bindings = FakeNativeBindings()
+        bindings.keyGenHandler = { "  " + "0123456789abcdef".repeat(4) + "  " }
+        val client = UniFfiVergilP2pClient(dispatcher, bindings)
+
+        val ok = client.generateSecretKeyHex()
+        assertTrue(ok.isSuccess)
+        assertEquals("0123456789abcdef".repeat(4), ok.getOrThrow())
+
+        bindings.keyGenHandler = { "   " }
+        val blankErr = client.generateSecretKeyHex().exceptionOrNull()
+        assertTrue(blankErr is P2pError.ProtocolError)
+
+        bindings.keyGenHandler = { throw UnsatisfiedLinkError("missing native lib") }
+        val linkErr = client.generateSecretKeyHex().exceptionOrNull()
+        assertTrue(linkErr is P2pError.NativeBridgeFailure)
+    }
+
+    @Test
+    fun `pairNode normalizes inputs maps PairedNodeInfo and defaults blank deviceName`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bindings = FakeNativeBindings()
+        var capturedSecret = ""
+        var capturedEndpoint = ""
+        var capturedAddrs: List<String> = emptyList()
+        var capturedRelay: String? = "sentinel"
+        var capturedToken = ""
+        var capturedDevice = ""
+        var capturedTimeout = 0UL
+
+        bindings.pairHandler = { secret, endpoint, addrs, relay, token, device, timeout ->
+            capturedSecret = secret
+            capturedEndpoint = endpoint
+            capturedAddrs = addrs
+            capturedRelay = relay
+            capturedToken = token
+            capturedDevice = device
+            capturedTimeout = timeout
+            PairedNodeInfo(
+                nodeId = endpoint,
+                peerId = "peer-ed25519-xyz",
+                deviceName = device,
+            )
+        }
+        val client = UniFfiVergilP2pClient(dispatcher, bindings)
+
+        val result = client.pairNode(
+            secretKeyHex = "  " + "b".repeat(64) + "  ",
+            endpointId = "  node-desktop-1  ",
+            directAddrs = listOf(" 192.168.1.40:4433 ", " "),
+            relayUrl = "  ",
+            pairToken = "  one-time-token  ",
+            deviceName = "   ",
+            timeoutMs = 7_500L,
+        )
+
+        assertTrue(result.isSuccess)
+        assertEquals(
+            P2pPairedNodeResult(
+                nodeId = "node-desktop-1",
+                peerId = "peer-ed25519-xyz",
+                deviceName = "Android",
+            ),
+            result.getOrThrow(),
+        )
+        assertEquals("b".repeat(64), capturedSecret)
+        assertEquals("node-desktop-1", capturedEndpoint)
+        assertEquals(listOf("192.168.1.40:4433"), capturedAddrs)
+        assertNull(capturedRelay)
+        assertEquals("one-time-token", capturedToken)
+        assertEquals("Android", capturedDevice)
+        assertEquals(7_500UL, capturedTimeout)
+    }
+
+    @Test
+    fun `pairNode rejects blank secretKeyHex or pairToken without invoking native FFI`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bindings = FakeNativeBindings()
+        val client = UniFfiVergilP2pClient(dispatcher, bindings)
+
+        val blankKey = client.pairNode(
+            secretKeyHex = "   ",
+            endpointId = "node-1",
+            pairToken = "tok",
+            deviceName = "Phone",
+        )
+        val blankToken = client.pairNode(
+            secretKeyHex = "c".repeat(64),
+            endpointId = "node-1",
+            pairToken = "  ",
+            deviceName = "Phone",
+        )
+
+        assertTrue(blankKey.exceptionOrNull() is P2pError.InvalidEndpoint)
+        assertTrue(blankToken.exceptionOrNull() is P2pError.InvalidEndpoint)
+        assertEquals(0, bindings.invocations)
+    }
+
+    @Test
+    fun `rpc health overview projectDetail stats startProject and stopProject invoke bindings cleanly`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bindings = FakeNativeBindings()
+        val secret = "d".repeat(64)
+        var capturedStatsRange: String? = "sentinel"
+        var capturedStopArgs: Triple<String, String, String?>? = null
+
+        bindings.statsHandler = { _, _, _, _, range, _ ->
+            capturedStatsRange = range
+            """{"generated_at":"2026-01-01T00:00:00Z","range":"${range ?: "all"}","cards":[]}"""
+        }
+        bindings.stopHandler = { _, _, _, _, slug, mode, confirmSlug, _ ->
+            capturedStopArgs = Triple(slug, mode, confirmSlug)
+            """{"ok":true,"mode":"$mode","new_state":"STOPPING"}"""
+        }
+
+        val client = UniFfiVergilP2pClient(dispatcher, bindings)
+
+        val healthRes = client.health(secret, "node-1", listOf("127.0.0.1:4433"), null)
+        assertEquals("""{"ok":true}""", healthRes.getOrThrow())
+
+        val overviewRes = client.overview(secret, "node-1", listOf("127.0.0.1:4433"), "https://relay.example.net")
+        assertTrue(overviewRes.getOrThrow().contains("projects"))
+
+        val detailRes = client.projectDetail(secret, "node-1", listOf("127.0.0.1:4433"), null, "  demo-proj  ")
+        assertEquals("""{"slug":"demo-proj"}""", detailRes.getOrThrow())
+
+        val statsRes = client.stats(secret, "node-1", listOf("127.0.0.1:4433"), null, "  7d ")
+        assertEquals("7d", capturedStatsRange)
+        assertTrue(statsRes.getOrThrow().contains("\"range\":\"7d\""))
+
+        val statsBlankRange = client.stats(secret, "node-1", listOf("127.0.0.1:4433"), null, "   ")
+        assertNull(capturedStatsRange)
+        assertTrue(statsBlankRange.isSuccess)
+
+        val startRes = client.startProject(secret, "node-1", listOf("127.0.0.1:4433"), null, " demo-proj ")
+        assertEquals("""{"ok":true,"slug":"demo-proj"}""", startRes.getOrThrow())
+
+        val stopRes = client.stopProject(
+            secretKeyHex = secret,
+            endpointId = "node-1",
+            directAddrs = listOf("127.0.0.1:4433"),
+            relayUrl = null,
+            slug = " demo-proj ",
+            mode = " force ",
+            confirmSlug = " demo-proj ",
+        )
+        assertTrue(stopRes.isSuccess)
+        assertEquals(Triple("demo-proj", "force", "demo-proj"), capturedStopArgs)
+    }
+
+    @Test
+    fun `rpc methods reject blank slug or mode and propagate FFI errors`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bindings = FakeNativeBindings()
+        val secret = "e".repeat(64)
+        val client = UniFfiVergilP2pClient(dispatcher, bindings)
+
+        assertTrue(
+            client.projectDetail(secret, "node-1", slug = "   ").exceptionOrNull() is P2pError.InvalidEndpoint,
+        )
+        assertTrue(
+            client.startProject(secret, "node-1", slug = "").exceptionOrNull() is P2pError.InvalidEndpoint,
+        )
+        assertTrue(
+            client.stopProject(secret, "node-1", slug = "demo", mode = "  ").exceptionOrNull() is P2pError.InvalidEndpoint,
+        )
+        assertEquals(0, bindings.invocations)
+
+        bindings.overviewHandler = { _, _, _, _, _ ->
+            throw VergilFfiException.ProtocolException("UNAUTHORIZED: unknown peer")
+        }
+        val unauthorizedErr = client.overview(secret, "node-1").exceptionOrNull()
+        assertTrue(unauthorizedErr is P2pError.ProtocolError)
+        assertEquals("UNAUTHORIZED: unknown peer", (unauthorizedErr as P2pError.ProtocolError).detail)
+
+        bindings.healthHandler = { _, _, _, _, _ -> throw VergilFfiException.Timeout() }
+        val timeoutErr = client.health(secret, "node-1", timeoutMs = 4_000L).exceptionOrNull()
+        assertTrue(timeoutErr is P2pError.Timeout)
+        assertEquals(4_000L, (timeoutErr as P2pError.Timeout).timeoutMs)
     }
 }

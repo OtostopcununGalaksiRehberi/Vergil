@@ -732,7 +732,23 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_vergil_mobile_ffi_checksum_func_generate_secret_key_hex(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_pair_node(
+    ): Int
     external fun uniffi_vergil_mobile_ffi_checksum_func_ping_node(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_health(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_overview(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_project_detail(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_start_project(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_stats(
+    ): Int
+    external fun uniffi_vergil_mobile_ffi_checksum_func_rpc_stop_project(
     ): Int
     external fun ffi_vergil_mobile_ffi_uniffi_contract_version(
     ): Int
@@ -750,7 +766,23 @@ internal object UniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_vergil_mobile_ffi_fn_func_generate_secret_key_hex(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_pair_node(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`pairToken`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_vergil_mobile_ffi_fn_func_ping_node(`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_health(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_overview(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_project_detail(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_start_project(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_stats(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`range`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_vergil_mobile_ffi_fn_func_rpc_stop_project(`secretKeyHex`: RustBuffer.ByValue,`endpointId`: RustBuffer.ByValue,`directAddrs`: RustBuffer.ByValue,`relayUrl`: RustBuffer.ByValue,`slug`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`confirmSlug`: RustBuffer.ByValue,`timeoutMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_vergil_mobile_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -871,7 +903,31 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_generate_secret_key_hex() and 0xFFFF) != 6249) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_pair_node() and 0xFFFF) != 27578) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_vergil_mobile_ffi_checksum_func_ping_node() and 0xFFFF) != 36660) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_health() and 0xFFFF) != 24182) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_overview() and 0xFFFF) != 3900) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_project_detail() and 0xFFFF) != 62567) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_start_project() and 0xFFFF) != 8515) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_stats() and 0xFFFF) != 700) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vergil_mobile_ffi_checksum_func_rpc_stop_project() and 0xFFFF) != 59482) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1044,6 +1100,52 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+
+
+/**
+ * Response payload returned to mobile callers after a successful P2P pairing handshake.
+ */
+data class PairedNodeInfo (
+    var `nodeId`: kotlin.String
+    , 
+    var `peerId`: kotlin.String
+    , 
+    var `deviceName`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePairedNodeInfo: FfiConverterRustBuffer<PairedNodeInfo> {
+    override fun read(buf: ByteBuffer): PairedNodeInfo {
+        return PairedNodeInfo(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PairedNodeInfo) = (
+            FfiConverterString.allocationSize(value.`nodeId`) +
+            FfiConverterString.allocationSize(value.`peerId`) +
+            FfiConverterString.allocationSize(value.`deviceName`)
+    )
+
+    override fun write(value: PairedNodeInfo, buf: ByteBuffer) {
+            FfiConverterString.write(value.`nodeId`, buf)
+            FfiConverterString.write(value.`peerId`, buf)
+            FfiConverterString.write(value.`deviceName`, buf)
     }
 }
 
@@ -1275,6 +1377,40 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
     }
 }
         /**
+         * Generates a new 32-byte random Ed25519 client secret key encoded as a 64-character lowercase hex string.
+         */ fun `generateSecretKeyHex`(): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_generate_secret_key_hex(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Executes a one-time pairing handshake (`RpcRequest::Pair`) using the caller's persistent Ed25519 key.
+         */
+    @Throws(VergilFfiException::class) fun `pairNode`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `pairToken`: kotlin.String, `deviceName`: kotlin.String, `timeoutMs`: kotlin.ULong): PairedNodeInfo {
+            return FfiConverterTypePairedNodeInfo.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_pair_node(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterString.lower(`pairToken`),
+        FfiConverterString.lower(`deviceName`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Performs a short-lived P2P `Ping` / `Pong` check against a Vergil node over `iroh` QUIC.
          *
          * Opens an ephemeral client endpoint on an internal Tokio runtime, dials the target using
@@ -1290,6 +1426,126 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         FfiConverterString.lower(`endpointId`),
         FfiConverterSequenceString.lower(`directAddrs`),
         FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::Health` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcHealth`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_health(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::Overview` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcOverview`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_overview(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::ProjectDetail` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcProjectDetail`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `slug`: kotlin.String, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_project_detail(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterString.lower(`slug`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::StartProject` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcStartProject`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `slug`: kotlin.String, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_start_project(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterString.lower(`slug`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::Stats` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcStats`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `range`: kotlin.String?, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_stats(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterOptionalString.lower(`range`),
+        FfiConverterULong.lower(`timeoutMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Calls `RpcRequest::StopProject` over `iroh` QUIC and returns the raw JSON body.
+         */
+    @Throws(VergilFfiException::class) fun `rpcStopProject`(`secretKeyHex`: kotlin.String, `endpointId`: kotlin.String, `directAddrs`: List<kotlin.String>, `relayUrl`: kotlin.String?, `slug`: kotlin.String, `mode`: kotlin.String, `confirmSlug`: kotlin.String?, `timeoutMs`: kotlin.ULong): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(VergilFfiException) { _status ->
+    UniffiLib.uniffi_vergil_mobile_ffi_fn_func_rpc_stop_project(
+    
+        
+        FfiConverterString.lower(`secretKeyHex`),
+        FfiConverterString.lower(`endpointId`),
+        FfiConverterSequenceString.lower(`directAddrs`),
+        FfiConverterOptionalString.lower(`relayUrl`),
+        FfiConverterString.lower(`slug`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalString.lower(`confirmSlug`),
         FfiConverterULong.lower(`timeoutMs`),_status)
 }
     )
