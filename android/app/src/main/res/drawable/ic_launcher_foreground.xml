@@ -4,10 +4,15 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 03 Tutulma (Eclipse) sentinel arcs inside 66dp safe zone with ~20% optical margin -->
     <path
-        android:fillColor="#60A5FA"
-        android:pathData="M30,30 L42,30 L54,65 L66,30 L78,30 L60,78 L48,78 Z" />
+        android:fillColor="#F5E6B5"
+        android:pathData="M48.6,33.189 A21.5,21.5 0 0,0 48.6,74.811 L48.6,66.917 A14,14 0 0,1 48.6,41.083 Z" />
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M74,72 m-5,0 a5,5 0,1 1,10 0 a5,5 0,1 1,-10 0" />
+        android:fillColor="#F5E6B5"
+        android:pathData="M59.4,33.189 A21.5,21.5 0 0,1 59.4,74.811 L59.4,66.917 A14,14 0 0,0 59.4,41.083 Z" />
+    <!-- Vertical Arrakis Spice Amber light slit -->
+    <path
+        android:fillColor="#D97706"
+        android:pathData="M52.3,29.7 A1.7,1.7 0 0,1 55.7,29.7 L55.7,78.3 A1.7,1.7 0 0,1 52.3,78.3 Z" />
 </vector>

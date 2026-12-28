@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/vergil-logo.svg" alt="Vergil" width="84" height="84" />
+
 # Vergil
 
 **Saf Tauri 2 + Rust ve yerel Android Jetpack Compose ile geliştirilmiş, sıfır sürtünmeli yerel AI kodlama ajanı izleyici ve uzaktan kontrol aracı.**

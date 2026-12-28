@@ -58,12 +58,12 @@ impl<R: Runtime> Clone for TrayHandles<R> {
 }
 
 impl<R: Runtime> TrayHandles<R> {
-    /// Update tray status label, tooltip, and green/amber status icon.
+    /// Update tray status label, tooltip, and green/crimson status icon.
     pub fn update_server_status(&self, bind_addr: Option<&str>) {
         self.update_server_status_with_error(bind_addr, None);
     }
 
-    /// Update tray status label, tooltip, and green/amber status icon with optional error context.
+    /// Update tray status label, tooltip, and green/crimson status icon with optional error context.
     pub fn update_server_status_with_error(
         &self,
         bind_addr: Option<&str>,
@@ -263,63 +263,68 @@ pub fn setup_tray_with_error(
     Ok(handles)
 }
 
-/// Generate an in-memory 32x32 RGBA Tauri [`Image`] featuring a crisp "V" glyph
-/// and status indicator dot on a dark rounded square background.
+/// Generate an in-memory 32x32 RGBA Tauri [`Image`] featuring the 03 Tutulma (Eclipse)
+/// sentinel ring, vertical amber light slit, and micro status dot on a dark rounded square.
 pub fn build_tray_icon(running: bool) -> Image<'static> {
     Image::new_owned(build_tray_icon_rgba(running), ICON_SIZE, ICON_SIZE)
 }
 
-/// Generate raw 32x32 RGBA pixel bytes for the Vergil tray icon.
+/// Generate raw 32x32 RGBA pixel bytes for the Vergil 03 Tutulma tray icon.
 pub fn build_tray_icon_rgba(running: bool) -> Vec<u8> {
     let size = ICON_SIZE as usize;
     let mut pixels = vec![0u8; size * size * 4];
 
-    let bg_color = [18u8, 24, 38];
-    let border_color = [56u8, 70, 96];
-    let glyph_color = [241u8, 245, 249];
+    let bg_color = [11u8, 18, 36]; // #0B1224
+    let border_color = [36u8, 52, 82]; // #243452
+    let ring_color = [245u8, 230, 181]; // #F5E6B5
+    let slit_color = [217u8, 119, 6]; // #D97706
     let status_color = if running {
-        [34u8, 197, 94] // emerald green
+        [16u8, 185, 129] // #10B981 emerald green
     } else {
-        [245u8, 158, 11] // amber warning
+        [208u8, 47, 47] // #D02F2F crimson
     };
 
     for y in 0..size {
         for x in 0..size {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
+            let dx = px - 16.0;
+            let dy = py - 16.0;
 
-            // Signed distance to a rounded square centered at (16, 16), half-extent 15, radius 6.
-            let sdf_box = rounded_box_sdf(px - 16.0, py - 16.0, 15.0, 15.0, 6.0);
+            // Signed distance to a rounded square centered at (16, 16), half-extent 15, radius 6.5.
+            let sdf_box = rounded_box_sdf(dx, dy, 15.0, 15.0, 6.5);
             if sdf_box > 0.75 {
                 continue;
             }
 
             let box_alpha = smooth_coverage(sdf_box);
-            let mut color = if sdf_box > -1.2 {
-                border_color
-            } else {
-                bg_color
-            };
+            let border_cov = smooth_coverage(-(sdf_box + 1.15));
+            let mut color = blend_rgb(bg_color, border_color, border_cov);
 
-            // Bold "V" glyph composed of two angled strokes meeting at (16.0, 23.2).
-            let dist_left = point_to_segment_dist(px, py, 8.2, 8.2, 16.0, 23.2);
-            let dist_right = point_to_segment_dist(px, py, 23.8, 8.2, 16.0, 23.2);
-            let dist_v = dist_left.min(dist_right) - 2.15;
-            if dist_v < 0.75 {
-                let cov = smooth_coverage(dist_v);
-                color = blend_rgb(color, glyph_color, cov);
+            // 03 Tutulma: split circular sentinel ring (R_in = 6.25, R_out = 9.5) with vertical channel.
+            let radius = (dx * dx + dy * dy).sqrt();
+            let dist_ring = (radius - 7.875).abs() - 1.625;
+            let dist_channel = 2.4 - dx.abs();
+            let sdf_arcs = dist_ring.max(dist_channel);
+            if sdf_arcs < 0.75 {
+                let cov = smooth_coverage(sdf_arcs);
+                color = blend_rgb(color, ring_color, cov);
             }
 
-            // Status indicator dot in the bottom-right corner with subtle dark halo.
-            let dist_dot = ((px - 25.0).powi(2) + (py - 25.0).powi(2)).sqrt();
-            if dist_dot < 4.4 {
-                if dist_dot > 3.0 {
-                    let halo_cov = smooth_coverage(dist_dot - 4.1);
-                    color = blend_rgb(color, bg_color, halo_cov);
-                } else {
-                    let dot_cov = smooth_coverage(dist_dot - 2.75);
-                    color = blend_rgb(color, status_color, dot_cov);
-                }
+            // Vertical Arrakis Spice Amber light slit bisecting the sentinel ring.
+            let sdf_slit = rounded_box_sdf(dx, dy, 1.0, 11.5, 0.95);
+            if sdf_slit < 0.75 {
+                let cov = smooth_coverage(sdf_slit);
+                color = blend_rgb(color, slit_color, cov);
+            }
+
+            // Micro status indicator dot in the bottom-right corner with a subtle dark halo.
+            let dist_dot = ((px - 25.5).powi(2) + (py - 25.5).powi(2)).sqrt();
+            if dist_dot < 4.2 {
+                let halo_cov = smooth_coverage(dist_dot - 3.6);
+                color = blend_rgb(color, bg_color, halo_cov);
+                let dot_cov = smooth_coverage(dist_dot - 2.5);
+                color = blend_rgb(color, status_color, dot_cov);
             }
 
             let offset = (y * size + x) * 4;
@@ -339,22 +344,6 @@ fn rounded_box_sdf(dx: f32, dy: f32, bx: f32, by: f32, radius: f32) -> f32 {
     let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
     let inside = qx.max(qy).min(0.0);
     outside + inside - radius
-}
-
-fn point_to_segment_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let wx = px - ax;
-    let wy = py - ay;
-    let len_sq = vx * vx + vy * vy;
-    let t = if len_sq <= f32::EPSILON {
-        0.0
-    } else {
-        ((wx * vx + wy * vy) / len_sq).clamp(0.0, 1.0)
-    };
-    let proj_x = ax + t * vx;
-    let proj_y = ay + t * vy;
-    ((px - proj_x).powi(2) + (py - proj_y).powi(2)).sqrt()
 }
 
 fn smooth_coverage(sdf: f32) -> f32 {
@@ -394,24 +383,36 @@ mod tests {
     #[test]
     fn tray_icon_generates_valid_32x32_rgba_buffer() {
         let running_rgba = build_tray_icon_rgba(true);
-        let warning_rgba = build_tray_icon_rgba(false);
+        let stopped_rgba = build_tray_icon_rgba(false);
 
         assert_eq!(running_rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
-        assert_eq!(warning_rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        assert_eq!(stopped_rgba.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
 
-        // Top-left outer corner (0, 0) must be transparent due to rounded corners.
-        assert_eq!(running_rgba[3], 0);
+        let pixel = |buf: &[u8], x: usize, y: usize| -> [u8; 4] {
+            let offset = (y * ICON_SIZE as usize + x) * 4;
+            [buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]]
+        };
 
-        // Bottom vertex of "V" at (16, 22) should be opaque and bright.
-        let v_offset = (22 * ICON_SIZE as usize + 16) * 4;
-        assert_eq!(running_rgba[v_offset + 3], 255);
-        assert!(running_rgba[v_offset] > 200);
+        // Outer corners must be transparent due to the rounded squircle mask.
+        assert_eq!(pixel(&running_rgba, 0, 0)[3], 0);
+        assert_eq!(pixel(&running_rgba, 31, 0)[3], 0);
+        assert_eq!(pixel(&running_rgba, 0, 31)[3], 0);
 
-        // Status dot at (25, 25) should differ between running (green) and warning (amber).
-        let dot_offset = (25 * ICON_SIZE as usize + 25) * 4;
-        assert_eq!(running_rgba[dot_offset + 3], 255);
-        assert!(running_rgba[dot_offset + 1] > running_rgba[dot_offset]); // green > red
-        assert!(warning_rgba[dot_offset] > warning_rgba[dot_offset + 2]); // red > blue
+        // Cream sentinel arcs (#F5E6B5) on the left (8, 16) and right (23, 16) halves.
+        assert_eq!(pixel(&running_rgba, 8, 16), [245, 230, 181, 255]);
+        assert_eq!(pixel(&running_rgba, 23, 16), [245, 230, 181, 255]);
+
+        // Dark background separator channel (#0B1224) cleanly dividing the ring and slit.
+        assert_eq!(pixel(&running_rgba, 14, 16), [11, 18, 36, 255]);
+        assert_eq!(pixel(&running_rgba, 17, 16), [11, 18, 36, 255]);
+
+        // Vertical Arrakis Spice Amber slit (#D97706) through the center and upper span.
+        assert_eq!(pixel(&running_rgba, 16, 16), [217, 119, 6, 255]);
+        assert_eq!(pixel(&running_rgba, 16, 6), [217, 119, 6, 255]);
+
+        // Bottom-right micro status dot: emerald green (#10B981) when running, crimson (#D02F2F) when stopped.
+        assert_eq!(pixel(&running_rgba, 25, 25), [16, 185, 129, 255]);
+        assert_eq!(pixel(&stopped_rgba, 25, 25), [208, 47, 47, 255]);
 
         let img = build_tray_icon(true);
         assert_eq!(img.width(), ICON_SIZE);

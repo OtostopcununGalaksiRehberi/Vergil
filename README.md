@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/vergil-logo.svg" alt="Vergil" width="84" height="84" />
+
 # Vergil
 
 **Zero-friction passive monitor and remote controller for local AI coding agents, built with pure Tauri 2 + Rust and native Android Jetpack Compose.**
