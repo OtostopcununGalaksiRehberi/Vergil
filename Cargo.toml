@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/vergil-protocol",
+    "crates/vergil-mobile-ffi",
+    "desktop/src-tauri",
+]
+resolver = "2"
