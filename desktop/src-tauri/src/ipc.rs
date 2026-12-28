@@ -83,6 +83,7 @@ impl From<&ModulesDto> for ModulesConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EditableConfigDto {
+    pub allow_remote_logs: bool,
     pub allow_remote_stop: bool,
     pub allow_remote_start: bool,
     pub watch_roots: Vec<String>,
@@ -96,6 +97,7 @@ pub struct EditableConfigDto {
 impl From<&VergilConfig> for EditableConfigDto {
     fn from(cfg: &VergilConfig) -> Self {
         Self {
+            allow_remote_logs: cfg.security.allow_remote_logs,
             allow_remote_stop: cfg.security.allow_remote_stop,
             allow_remote_start: cfg.security.allow_remote_start,
             watch_roots: cfg
@@ -132,13 +134,15 @@ pub struct AppStateDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SaveSettingsInput {
     #[serde(default = "default_true")]
+    pub allow_remote_logs: bool,
+    #[serde(default = "default_true")]
     pub allow_remote_stop: bool,
     #[serde(default)]
     pub allow_remote_start: bool,
     #[serde(default)]
     pub watch_roots: Vec<String>,
     #[serde(default)]
-    pub modules: ModulesDto,
+    pub modules: Option<ModulesDto>,
     #[serde(default = "default_deepseek_env")]
     pub deepseek_api_key_env: String,
     #[serde(default)]
@@ -288,10 +292,13 @@ pub fn apply_settings_to_path(
         VergilConfig::default()
     };
 
+    cfg.security.allow_remote_logs = input.allow_remote_logs;
     cfg.security.allow_remote_stop = input.allow_remote_stop;
     cfg.security.allow_remote_start = input.allow_remote_start;
     cfg.watch_roots = cleaned_watch_roots;
-    cfg.modules = ModulesConfig::from(&input.modules);
+    if let Some(ref mods) = input.modules {
+        cfg.modules = ModulesConfig::from(mods);
+    }
     cfg.deepseek.api_key_env = deepseek_api_key_env;
     if let Some(raw_ledger_paths) = &input.deepseek_usage_ledger_paths {
         cfg.deepseek.usage_ledger_paths = raw_ledger_paths
@@ -533,6 +540,19 @@ pub async fn get_stats(range: Option<String>) -> Result<StatsResponse, String> {
     .map_err(|err| format!("İstatistikler toplanamadı: {err}"))?
 }
 
+/// IPC command: open native OS folder picker for selecting a watched project directory.
+#[tauri::command]
+pub async fn pick_watch_folder() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("İzlenecek Proje Klasörünü Seç")
+            .pick_folder()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+    })
+    .await
+    .map_err(|err| format!("Klasör seçici açılamadı: {err}"))
+}
+
 /// IPC command: open `~/.vergil/server.log` in the OS default application.
 #[tauri::command]
 pub fn open_log_file() -> Result<(), String> {
@@ -613,6 +633,7 @@ mod tests {
         config::save_config(&initial, &cfg_path).expect("save initial config");
 
         let input = SaveSettingsInput {
+            allow_remote_logs: false,
             allow_remote_stop: false,
             allow_remote_start: true,
             watch_roots: vec![
@@ -621,14 +642,14 @@ mod tests {
                 watch_a.to_string_lossy().into_owned(),
                 watch_b.to_string_lossy().into_owned(),
             ],
-            modules: ModulesDto {
+            modules: Some(ModulesDto {
                 git: true,
                 bmad: false,
                 ralph: true,
                 agy_usage: true,
                 deepseek_balance: false,
                 antigravity_stats: true,
-            },
+            }),
             deepseek_api_key_env: "MY_DEEPSEEK_KEY".to_string(),
             deepseek_usage_ledger_paths: None,
             warn_balance_usd: 3.0,
@@ -640,6 +661,7 @@ mod tests {
 
         // Reload from disk and verify edited + preserved fields.
         let reloaded = config::load_config(Some(&cfg_path)).expect("reload saved config");
+        assert!(!reloaded.security.allow_remote_logs);
         assert!(!reloaded.security.allow_remote_stop);
         assert!(reloaded.security.allow_remote_start);
         assert_eq!(reloaded.watch_roots.len(), 2);
@@ -681,10 +703,11 @@ mod tests {
         let cfg_path = tmp.path().join("config.yaml");
 
         let valid_base = SaveSettingsInput {
+            allow_remote_logs: true,
             allow_remote_stop: true,
             allow_remote_start: false,
             watch_roots: vec![],
-            modules: ModulesDto::default(),
+            modules: None,
             deepseek_api_key_env: "DEEPSEEK_API_KEY".to_string(),
             deepseek_usage_ledger_paths: None,
             warn_balance_usd: 1.5,
@@ -754,13 +777,18 @@ mod tests {
         initial.deepseek.usage_ledger_paths = vec![existing_path.clone()];
         config::save_config(&initial, &cfg_path).expect("save initial");
 
-        // 1. Omitted in JSON -> deserializes as None and preserves existing paths.
+        // 1. Omitted in JSON -> deserializes as None and preserves existing paths;
+        //    omitted allow_remote_logs defaults to true and omitted modules keeps ModulesConfig::default().
         let omitted_json = r#"{"allow_remote_stop":true}"#;
         let input_none: SaveSettingsInput =
             serde_json::from_str(omitted_json).expect("deserialize without ledger paths");
+        assert!(input_none.allow_remote_logs);
+        assert!(input_none.modules.is_none());
         assert!(input_none.deepseek_usage_ledger_paths.is_none());
 
         let saved_none = apply_settings_to_path(&cfg_path, &input_none).expect("save with None");
+        assert!(saved_none.security.allow_remote_logs);
+        assert_eq!(saved_none.modules, ModulesConfig::default());
         assert_eq!(
             saved_none.deepseek.usage_ledger_paths,
             vec![existing_path.clone()]
@@ -920,17 +948,18 @@ mod tests {
         assert_eq!(initial_snap.authorized_peers.len(), 1);
 
         let input = SaveSettingsInput {
+            allow_remote_logs: false,
             allow_remote_stop: false,
             allow_remote_start: true,
             watch_roots: vec![watch_dir.to_string_lossy().into_owned()],
-            modules: ModulesDto {
+            modules: Some(ModulesDto {
                 git: true,
                 bmad: false,
                 ralph: true,
                 agy_usage: false,
                 deepseek_balance: true,
                 antigravity_stats: true,
-            },
+            }),
             deepseek_api_key_env: "CUSTOM_DS_KEY".to_string(),
             deepseek_usage_ledger_paths: None,
             warn_balance_usd: 2.5,
@@ -947,10 +976,12 @@ mod tests {
         assert_eq!(refreshed_snap.node_id.as_deref(), Some(initial_node_id.as_str()));
         assert_eq!(refreshed_snap.authorized_peers.len(), 1);
         assert_eq!(refreshed_snap.authorized_peers[0].peer_id, "peer-keep-me");
+        assert!(!saved_cfg.security.allow_remote_logs);
         assert!(!saved_cfg.security.allow_remote_stop);
         assert!(saved_cfg.security.allow_remote_start);
 
         let live_cfg = manager.current_config().await.expect("live config");
+        assert!(!live_cfg.security.allow_remote_logs);
         assert!(!live_cfg.security.allow_remote_stop);
         assert!(live_cfg.security.allow_remote_start);
         assert!(!live_cfg.modules.bmad);

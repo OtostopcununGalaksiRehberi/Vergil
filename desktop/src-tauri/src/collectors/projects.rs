@@ -2259,6 +2259,7 @@ impl ProjectCollector {
         let has_ralph = proj.ralph_dir.as_ref().is_some_and(|p| p.is_dir());
         let (stop_exists, stop_remote, _) = inspect_stop_md(&proj.path.join(".verify").join("ralph"));
         let has_non_vergil_stop = stop_exists && !stop_remote;
+        let allow_remote_logs = self.config.security.allow_remote_logs;
         let allow_remote_stop = self.config.security.allow_remote_stop;
 
         let can_start = self.config.security.allow_remote_start
@@ -2272,6 +2273,16 @@ impl ProjectCollector {
         let can_cancel_soft_stop = allow_remote_stop && has_ralph && stop_exists && stop_remote;
         let can_hard_stop = allow_remote_stop && pid_alive;
 
+        let mut runner = runtime.runner;
+        let live_events = if allow_remote_logs {
+            runtime.live_events
+        } else {
+            if let Some(ref mut r) = runner {
+                r.stop_md_preview = None;
+            }
+            Vec::new()
+        };
+
         Ok(ProjectDetail {
             slug: proj.slug.clone(),
             name: proj.name.clone(),
@@ -2282,11 +2293,11 @@ impl ProjectCollector {
             can_soft_stop,
             can_cancel_soft_stop,
             can_hard_stop,
-            runner: runtime.runner,
+            runner,
             bmad: bmad_data,
             progress,
             detected_agent: runtime.detected_agent,
-            live_events: runtime.live_events,
+            live_events,
             git: git_data,
         })
     }
@@ -3898,5 +3909,68 @@ stories:
                 .and_then(|p| p.active_item.as_deref()),
             Some(expected_story)
         );
+    }
+
+    #[test]
+    fn allow_remote_logs_controls_live_events_and_stop_md_preview_in_project_detail() {
+        let tmp = TempDir::new().unwrap();
+        let watch = tmp.path().join("watch");
+        let proj_dir = watch.join("demo-app");
+        let ralph_dir = proj_dir.join(".verify").join("ralph");
+        let runs_dir = ralph_dir.join("runs");
+        fs::create_dir_all(&runs_dir).unwrap();
+
+        fs::write(
+            ralph_dir.join("STOP.md"),
+            "Blocked because sensitive stack trace line 1\n",
+        )
+        .unwrap();
+        let run_path = runs_dir.join("20261227-234219-3-4-log-privacy.jsonl");
+        let run_lines = [
+            r#"{"event":"step_update","step_update":{"step_index":5,"state":"DONE","step_type":"tool","tool_name":"run_command","duration_seconds":0.9,"tool_info":{"name":"run_command","parameters":{"CommandLine":"cargo test"}}}}"#,
+        ];
+        fs::write(&run_path, format!("{}\n", run_lines.join("\n"))).unwrap();
+
+        // 1. allow_remote_logs == true -> live_events and stop_md_preview are returned.
+        let mut cfg_enabled = base_config(vec![watch.clone()]);
+        cfg_enabled.security.allow_remote_logs = true;
+        let collector_enabled = make_collector(
+            cfg_enabled,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-27T23:50:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+        let detail_enabled = collector_enabled.get_detail("demo-app").unwrap();
+        assert_eq!(detail_enabled.live_events.len(), 1);
+        assert!(detail_enabled.live_events[0].text.contains("run_command"));
+        let runner_enabled = detail_enabled.runner.expect("runner when logs enabled");
+        assert!(runner_enabled.stop_md_exists);
+        assert!(runner_enabled
+            .stop_md_preview
+            .as_deref()
+            .is_some_and(|p| p.contains("sensitive stack trace")));
+
+        // 2. allow_remote_logs == false -> live_events emptied and stop_md_preview stripped,
+        //    while non-log metadata (state, stop_md_exists) remains intact.
+        let mut cfg_disabled = base_config(vec![watch]);
+        cfg_disabled.security.allow_remote_logs = false;
+        let collector_disabled = make_collector(
+            cfg_disabled,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-27T23:50:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+        let detail_disabled = collector_disabled.get_detail("demo-app").unwrap();
+        assert!(detail_disabled.live_events.is_empty());
+        assert_eq!(detail_disabled.state, "BLOCKED");
+        let runner_disabled = detail_disabled.runner.expect("runner when logs disabled");
+        assert!(runner_disabled.stop_md_exists);
+        assert!(runner_disabled.stop_md_preview.is_none());
     }
 }

@@ -29,6 +29,7 @@ pub fn run() {
             ipc::get_app_state,
             ipc::save_settings,
             ipc::get_stats,
+            ipc::pick_watch_folder,
             ipc::open_log_file,
             ipc::get_p2p_status,
             ipc::issue_p2p_pairing_qr,

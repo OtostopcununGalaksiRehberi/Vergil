@@ -3,505 +3,384 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vergil — Masaüstü Kontrol Merkezi</title>
+    <title>Vergil — Nöbetçi Konsolu</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="brand">
-          <div class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
-              <path
-                d="M9.2 4.5A8 8 0 0 0 9.2 19.5"
-                stroke="#F5E6B5"
-                stroke-width="2.1"
-                stroke-linecap="round"
-              />
-              <path
-                d="M14.8 4.5A8 8 0 0 1 14.8 19.5"
-                stroke="#F5E6B5"
-                stroke-width="2.1"
-                stroke-linecap="round"
-              />
-              <line
-                x1="12"
-                y1="3.5"
-                x2="12"
-                y2="20.5"
-                stroke="#D97706"
-                stroke-width="2.2"
-                stroke-linecap="round"
-              />
+    <div class="console-shell">
+      <aside class="nav-rail" aria-label="Vergil Gezinme">
+        <div class="rail-brand">
+          <svg
+            class="brand-eclipse"
+            viewBox="0 0 28 28"
+            width="24"
+            height="24"
+            aria-hidden="true"
+          >
+            <path
+              fill="#F5E6B5"
+              d="M11.062,24.110 A10.875,10.875 0 1,1 20.773,5.846 A2.025,2.025 0 0,1 17.859,8.659 A6.825,6.825 0 1,0 11.765,20.121 A2.025,2.025 0 0,1 11.062,24.110 Z"
+            />
+            <path
+              fill="#D97706"
+              d="M23.242,7.826 A10.200,10.200 0 0,1 14.049,25.115 A15.150,15.150 0 0,0 23.242,7.826 Z"
+            />
+          </svg>
+          <span class="rail-brand-title">Vergil</span>
+        </div>
+
+        <nav class="rail-nav" role="tablist" aria-label="Vergil Bölümleri">
+          <button
+            type="button"
+            id="tab-btn-setup"
+            class="rail-nav-item is-active"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-setup"
+            data-tab="setup"
+          >
+            <svg class="rail-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" aria-hidden="true">
+              <rect x="2.25" y="2.25" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4" />
+              <rect x="10.75" y="2.25" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4" />
+              <rect x="2.25" y="10.75" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.75 11.25h2.25v2.25h2.5v2.25h-4.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
+            <span>Bağlantı &amp; QR</span>
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-stats"
+            class="rail-nav-item"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-stats"
+            data-tab="stats"
+          >
+            <svg class="rail-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" aria-hidden="true">
+              <path d="M3 14.5h12M5 12V8.5M9 12V4.5M13 12V7" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+            </svg>
+            <span>İstatistikler</span>
+          </button>
+
+          <button
+            type="button"
+            id="tab-btn-settings"
+            class="rail-nav-item"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-settings"
+            data-tab="settings"
+          >
+            <svg class="rail-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" aria-hidden="true">
+              <path d="M3 5.25h12M3 9h12M3 12.75h12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <circle cx="6.5" cy="5.25" r="1.5" fill="var(--bg)" stroke="currentColor" stroke-width="1.4" />
+              <circle cx="11.5" cy="9" r="1.5" fill="var(--bg)" stroke="currentColor" stroke-width="1.4" />
+              <circle cx="7.5" cy="12.75" r="1.5" fill="var(--bg)" stroke="currentColor" stroke-width="1.4" />
+            </svg>
+            <span>Ayarlar</span>
+          </button>
+        </nav>
+
+        <div class="rail-footer">
+          <div id="server-status-row" class="rail-status is-muted" title="P2P Düğüm Durumu">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="server-status-text" class="rail-status-text">Yükleniyor…</span>
           </div>
-          <div class="brand-text">
-            <h1>Vergil</h1>
-            <span id="server-status-badge" class="badge badge-muted">
-              <span class="badge-dot" aria-hidden="true"></span>
-              <span id="server-status-text">Yükleniyor…</span>
-            </span>
+
+          <div class="rail-actions">
+            <button type="button" id="btn-refresh-all" class="rail-action-btn" title="Durumu Yenile">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                <path d="M13 8a5 5 0 1 1-1.35-3.42M13 3.2v2.3h-2.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span id="btn-refresh-label">Yenile</span>
+            </button>
+            <button type="button" id="btn-open-log" class="rail-action-btn" title="Log Dosyasını Aç">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true">
+                <path d="M3.5 2.5h6l3 3v8h-9v-11Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                <path d="M5.75 8h4.5M5.75 10.5h3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              </svg>
+              <span>Log</span>
+            </button>
           </div>
         </div>
+      </aside>
 
-        <div class="topbar-actions">
-          <button type="button" id="btn-open-log" class="btn btn-ghost btn-sm">
-            Log Dosyasını Aç
-          </button>
-          <button type="button" id="btn-refresh-all" class="btn btn-secondary btn-sm">
-            Yenile
+      <div class="workspace">
+        <div id="server-error-banner" class="alert alert-error hidden" role="alert">
+          <strong class="alert-title">P2P Hatası:</strong>
+          <span id="server-error-text" class="alert-body"></span>
+        </div>
+
+        <div id="toast-banner" class="alert hidden" role="status" aria-live="polite">
+          <span id="toast-text" class="alert-body"></span>
+          <button
+            type="button"
+            id="btn-toast-close"
+            class="btn-icon"
+            aria-label="Bildirimi kapat"
+          >
+            ×
           </button>
         </div>
-      </header>
 
-      <div id="server-error-banner" class="alert alert-error hidden" role="alert">
-        <strong class="alert-title">P2P Hatası:</strong>
-        <span id="server-error-text" class="alert-body"></span>
-      </div>
-
-      <div id="toast-banner" class="alert hidden" role="status" aria-live="polite">
-        <span id="toast-text" class="alert-body"></span>
-        <button
-          type="button"
-          id="btn-toast-close"
-          class="btn-icon"
-          aria-label="Bildirimi kapat"
-        >
-          ×
-        </button>
-      </div>
-
-      <nav class="tab-bar" role="tablist" aria-label="Vergil Bölümleri">
-        <button
-          type="button"
-          id="tab-btn-setup"
-          class="tab-btn is-active"
-          role="tab"
-          aria-selected="true"
-          aria-controls="panel-setup"
-          data-tab="setup"
-        >
-          Kurulum &amp; QR
-        </button>
-        <button
-          type="button"
-          id="tab-btn-stats"
-          class="tab-btn"
-          role="tab"
-          aria-selected="false"
-          aria-controls="panel-stats"
-          data-tab="stats"
-        >
-          İstatistikler
-        </button>
-        <button
-          type="button"
-          id="tab-btn-settings"
-          class="tab-btn"
-          role="tab"
-          aria-selected="false"
-          aria-controls="panel-settings"
-          data-tab="settings"
-        >
-          Ayarlar
-        </button>
-      </nav>
-
-      <main class="main-content">
-        <!-- SEKME 1: KURULUM & QR (Yalnızca 2 Sade Kart) -->
-        <section
-          id="panel-setup"
-          class="tab-panel"
-          role="tabpanel"
-          aria-labelledby="tab-btn-setup"
-        >
-          <div id="setup-flow" class="setup-flow">
-            <!-- ADIM 1: İZLENEN PROJE KLASÖRLERİ & HIZLI KAYIT -->
-            <article class="card step-card" id="step-folders-card">
-              <div class="card-header">
-                <div class="card-title-group">
-                  <span class="step-pill">Adım 1</span>
-                  <div>
-                    <h2>İzlenen Proje Klasörleri &amp; Hızlı Kayıt</h2>
-                    <p class="card-subtitle">
-                      Vergil'in Git, BMAD ve Ralph durumlarını tarayacağı ana proje dizinlerini belirleyin.
-                    </p>
+        <main class="main-content">
+          <!-- SEKME 1: BAĞLANTI & QR (Asimetrik 58% / 42%) -->
+          <section
+            id="panel-setup"
+            class="tab-panel"
+            role="tabpanel"
+            aria-labelledby="tab-btn-setup"
+          >
+            <div class="connect-grid">
+              <!-- SOL SÜTUN (~58%): İZLENEN KLASÖRLER + EŞLİ CİHAZLAR -->
+              <div class="connect-left">
+                <section class="console-section" aria-labelledby="heading-watch-roots">
+                  <div class="section-head">
+                    <div class="section-title-row">
+                      <h2 id="heading-watch-roots" class="section-label">İzlenen Klasörler</h2>
+                      <span id="quick-roots-count" class="section-count mono">0</span>
+                    </div>
+                    <button type="button" id="btn-pick-folder-main" class="btn btn-outline btn-sm">
+                      + Klasör Seç
+                    </button>
                   </div>
-                </div>
-                <span id="step1-status-badge" class="badge badge-amber">Kontrol ediliyor</span>
-              </div>
 
-              <div class="card-body">
-                <div id="quick-roots-empty" class="notice notice-amber hidden">
-                  Henüz izlenen proje klasörü eklenmemiş. Aşağıdan en az bir klasör yolu ekleyip kaydedin veya tüm ayarları düzenleyin.
-                </div>
+                  <p id="quick-roots-empty" class="empty-line hidden">
+                    Henüz izlenen klasör yok. İzlenecek proje dizinini seçmek için <strong>+ Klasör Seç</strong> butonunu kullanın.
+                  </p>
 
-                <ul id="quick-roots-list" class="folder-chip-list" aria-label="İzlenen klasörler"></ul>
+                  <ul id="quick-roots-list" class="flat-list" aria-label="İzlenen proje klasörleri"></ul>
+                </section>
 
-                <div class="inline-add-row">
-                  <input
-                    type="text"
-                    id="quick-root-input"
-                    class="input"
-                    placeholder="Örn: C:\Projects"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <button type="button" id="btn-quick-add-root" class="btn btn-secondary">
-                    Ekle
-                  </button>
-                </div>
-
-                <div class="card-actions">
-                  <button type="button" id="btn-quick-save" class="btn btn-primary">
-                    Hızlı Kaydet
-                  </button>
-                  <button type="button" id="btn-goto-settings-roots" class="btn btn-ghost">
-                    Ayarlar Sekmesinde Düzenle
-                  </button>
-                </div>
-              </div>
-            </article>
-
-            <!-- ADIM 2: HESAPSIZ P2P EŞLEŞTİRME & EŞLİ CİHAZLAR -->
-            <article class="card step-card" id="step-p2p-card">
-              <div class="card-header">
-                <div class="card-title-group">
-                  <span class="step-pill">Adım 2</span>
-                  <div>
-                    <h2>Hesapsız P2P Eşleştirme &amp; Eşli Cihazlar</h2>
-                    <p class="card-subtitle">
-                      Hesap, port veya ek servis gerekmeden doğrudan şifreli QUIC bağlantısı ile telefonunuzu eşleştirin.
-                    </p>
+                <section class="console-section" aria-labelledby="heading-peers">
+                  <div class="section-head">
+                    <div class="section-title-row">
+                      <h2 id="heading-peers" class="section-label">Eşli Cihazlar</h2>
+                      <span id="p2p-peers-count" class="section-count mono">0</span>
+                    </div>
+                    <button type="button" id="btn-p2p-refresh" class="btn btn-ghost btn-sm">
+                      Yenile
+                    </button>
                   </div>
-                </div>
-                <div class="header-right">
-                  <span id="p2p-status-badge" class="badge badge-muted">
-                    <span class="badge-dot" aria-hidden="true"></span>
-                    <span id="p2p-status-text">Kontrol ediliyor…</span>
-                  </span>
-                  <button type="button" id="btn-p2p-refresh" class="btn btn-ghost btn-sm">
-                    Durumu Yenile
-                  </button>
-                </div>
+
+                  <p id="p2p-peers-empty" class="empty-line">
+                    Henüz eşli cihaz yok. Sağdaki QR kodunu telefonunuzdaki Vergil uygulamasından tarayın.
+                  </p>
+
+                  <ul
+                    id="p2p-peers-list"
+                    class="flat-list hidden"
+                    aria-label="Eşli cihazlar listesi"
+                  ></ul>
+                </section>
               </div>
 
-              <div class="card-body">
-                <!-- Canlı P2P Durumu -->
-                <div class="kv-grid">
-                  <div class="kv-item">
-                    <span class="kv-label">Node ID</span>
-                    <div class="kv-copy-row">
-                      <code id="p2p-node-id" class="kv-value mono">—</code>
+              <!-- SAĞ SÜTUN (~42%): TEK MAT #152136 ODAK YÜZEYİ -->
+              <aside class="focus-panel" aria-label="P2P Düğüm ve Eşleştirme">
+                <div class="focus-meta-list">
+                  <div class="focus-meta-row">
+                    <span class="meta-label">Node ID</span>
+                    <div class="meta-value-inline">
+                      <code id="p2p-node-id" class="meta-value mono">—</code>
                       <button
                         type="button"
                         id="btn-copy-node-id"
-                        class="btn btn-secondary btn-sm"
+                        class="btn btn-ghost btn-xs"
                         disabled
                       >
                         Kopyala
                       </button>
                     </div>
                   </div>
-                  <div class="kv-item">
-                    <span class="kv-label">Röle Durumu</span>
-                    <span id="p2p-relay-status" class="kv-value tone-muted">—</span>
+
+                  <div class="focus-meta-row">
+                    <span class="meta-label">Röle</span>
+                    <span id="p2p-relay-status" class="meta-value tone-muted">—</span>
                   </div>
                 </div>
 
-                <!-- Tek Kullanımlık 2 Dakikalık Eşleştirme QR -->
-                <div class="p2p-qr-section">
-                  <div class="p2p-qr-toolbar">
-                    <button
-                      type="button"
-                      id="btn-issue-p2p-qr"
-                      class="btn btn-amber"
-                      disabled
-                    >
-                      Yeni Eşleştirme QR'ı Üret (2 dk)
-                    </button>
-                    <span id="p2p-qr-countdown-badge" class="badge badge-amber hidden">
-                      <span class="badge-dot" aria-hidden="true"></span>
-                      <span id="p2p-qr-countdown-value" class="mono">02:00</span>
-                    </span>
-                  </div>
+                <div class="focus-divider" aria-hidden="true"></div>
 
-                  <div id="p2p-qr-active-view" class="qr-layout hidden">
+                <div class="focus-qr-block">
+                  <button
+                    type="button"
+                    id="btn-issue-p2p-qr"
+                    class="btn btn-amber btn-block"
+                    disabled
+                  >
+                    Eşleştirme QR'ı Üret (2 dk)
+                  </button>
+
+                  <div id="p2p-qr-active-view" class="qr-stage hidden">
                     <div class="qr-frame" aria-label="P2P Eşleştirme QR Kodu">
                       <div id="p2p-qr-svg-host" class="qr-svg-host"></div>
                     </div>
 
-                    <div class="qr-details">
-                      <p class="qr-hint">
-                        Telefonunuzda Vergil uygulamasını açın ve <strong>QR ile Eşleştir</strong> ekranından bu kodu tarayın.
-                      </p>
-                      <p id="p2p-qr-countdown-hint" class="detail-line">
-                        Tek kullanımlık eşleştirme kodu — süre dolduğunda otomatik temizlenir.
-                      </p>
-                      <span class="field-hint">
-                        Her QR kodu yalnızca tek bir cihaz eşleştirmesi için 120 saniye boyunca geçerlidir.
-                      </span>
-                    </div>
-                  </div>
-
-                  <div id="p2p-qr-expired-view" class="notice notice-amber hidden">
-                    QR kodunun 2 dakikalık geçerlilik süresi doldu ve güvenlik nedeniyle temizlendi. Eşleştirme için yeni bir QR kodu üretin.
-                  </div>
-                </div>
-
-                <!-- Eşli Cihazlar Listesi -->
-                <div class="p2p-peers-section">
-                  <div class="peers-header">
-                    <div>
-                      <h3 class="subsection-title">Eşli Cihazlar</h3>
-                      <p class="field-hint">
-                        Bu masaüstüne erişim izni bulunan mobil cihazlar. İstediğiniz cihazın yetkisini anında kaldırabilirsiniz.
+                    <div class="qr-timer-block">
+                      <div class="qr-timer-row">
+                        <span class="qr-timer-caption">Kalan süre</span>
+                        <span id="p2p-qr-countdown-value" class="qr-timer-value mono">02:00</span>
+                      </div>
+                      <div class="qr-progress-track" aria-hidden="true">
+                        <div id="p2p-qr-progress-bar" class="qr-progress-fill"></div>
+                      </div>
+                      <p class="qr-footnote">
+                        Tek kullanımlık kod — süre dolduğunda otomatik temizlenir.
                       </p>
                     </div>
-                    <span id="p2p-peers-count-badge" class="badge badge-muted">0 cihaz</span>
                   </div>
 
-                  <p id="p2p-peers-empty" class="peers-empty">
-                    Henüz eşleştirilmiş cihaz yok. Yukarıdan yeni bir QR kodu üretip telefonunuzdan tarayın.
+                  <p id="p2p-qr-expired-view" class="qr-expired-line hidden">
+                    QR süresi doldu ve güvenlik nedeniyle temizlendi. Yeni kod üretin.
                   </p>
-
-                  <ul
-                    id="p2p-peers-list"
-                    class="peer-list hidden"
-                    aria-label="Eşli cihazlar listesi"
-                  ></ul>
                 </div>
-              </div>
-            </article>
-          </div>
-        </section>
+              </aside>
+            </div>
+          </section>
 
-        <!-- SEKME 2: İSTATİSTİKLER -->
-        <section
-          id="panel-stats"
-          class="tab-panel hidden"
-          role="tabpanel"
-          aria-labelledby="tab-btn-stats"
-        >
-          <div class="stats-view">
-            <div class="stats-toolbar">
-              <div class="range-group" role="group" aria-label="Zaman Aralığı">
-                <button
-                  type="button"
-                  id="btn-stats-range-7d"
-                  class="range-btn"
-                  data-stats-range="7d"
-                  aria-pressed="false"
-                >
-                  7 Gün
-                </button>
-                <button
-                  type="button"
-                  id="btn-stats-range-30d"
-                  class="range-btn"
-                  data-stats-range="30d"
-                  aria-pressed="false"
-                >
-                  30 Gün
-                </button>
-                <button
-                  type="button"
-                  id="btn-stats-range-all"
-                  class="range-btn is-active"
-                  data-stats-range="all"
-                  aria-pressed="true"
-                >
-                  Tüm Zamanlar
-                </button>
-              </div>
+          <!-- SEKME 2: İSTATİSTİKLER -->
+          <section
+            id="panel-stats"
+            class="tab-panel hidden"
+            role="tabpanel"
+            aria-labelledby="tab-btn-stats"
+          >
+            <div class="stats-view">
+              <div class="section-head stats-head">
+                <div class="range-group" role="group" aria-label="Zaman Aralığı">
+                  <button
+                    type="button"
+                    id="btn-stats-range-7d"
+                    class="range-btn"
+                    data-stats-range="7d"
+                    aria-pressed="false"
+                  >
+                    7 Gün
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-stats-range-30d"
+                    class="range-btn"
+                    data-stats-range="30d"
+                    aria-pressed="false"
+                  >
+                    30 Gün
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-stats-range-all"
+                    class="range-btn is-active"
+                    data-stats-range="all"
+                    aria-pressed="true"
+                  >
+                    Tüm Zamanlar
+                  </button>
+                </div>
 
-              <div class="stats-toolbar-status">
-                <span id="stats-status-badge" class="badge badge-muted">
-                  <span class="badge-dot" aria-hidden="true"></span>
+                <div id="stats-status-pill" class="inline-status is-muted">
+                  <span class="status-dot" aria-hidden="true"></span>
                   <span id="stats-status-text">Hazır</span>
-                </span>
+                </div>
               </div>
+
+              <div id="stats-error-banner" class="alert alert-error stats-alert hidden" role="alert">
+                <strong class="alert-title">İstatistik Hatası:</strong>
+                <span id="stats-error-text" class="alert-body"></span>
+              </div>
+
+              <p id="stats-empty-line" class="empty-line hidden">İstatistik verisi bulunamadı.</p>
+
+              <div id="stats-cards-grid" class="stats-grid"></div>
+
+              <footer id="stats-footer" class="stats-footer hidden">
+                <p id="stats-note-text" class="stats-note hidden"></p>
+                <div id="stats-updated-row" class="stats-updated-row hidden">
+                  <span class="stats-updated-label">Son güncelleme:</span>
+                  <time id="stats-generated-at" class="stats-updated-value mono"></time>
+                </div>
+              </footer>
             </div>
+          </section>
 
-            <div id="stats-error-banner" class="alert alert-error stats-alert hidden" role="alert">
-              <strong class="alert-title">İstatistik Hatası:</strong>
-              <span id="stats-error-text" class="alert-body"></span>
-            </div>
-
-            <div id="stats-empty-card" class="card stats-empty-card hidden">
-              <div class="card-body">
-                <p id="stats-empty-text" class="stats-empty-text">İstatistik verisi bulunamadı.</p>
-              </div>
-            </div>
-
-            <div id="stats-cards-grid" class="stats-cards-grid"></div>
-
-            <footer id="stats-footer" class="stats-footer hidden">
-              <p id="stats-note-text" class="stats-note hidden"></p>
-              <div id="stats-updated-row" class="stats-updated-row hidden">
-                <span class="stats-updated-label">Son güncelleme:</span>
-                <time id="stats-generated-at" class="stats-updated-value mono"></time>
-              </div>
-            </footer>
-          </div>
-        </section>
-
-        <!-- SEKME 3: AYARLAR -->
-        <section
-          id="panel-settings"
-          class="tab-panel hidden"
-          role="tabpanel"
-          aria-labelledby="tab-btn-settings"
-        >
-          <form id="settings-form" class="settings-form" novalidate>
-            <!-- İZLENEN KLASÖRLER -->
-            <article class="card" id="settings-roots-card">
-              <div class="card-header">
-                <div>
-                  <h2>İzlenen Klasörler</h2>
-                  <p class="card-subtitle">Her satır bir kök klasör yoludur. Boş satırlar kayıt sırasında otomatik temizlenir.</p>
+          <!-- SEKME 3: AYARLAR -->
+          <section
+            id="panel-settings"
+            class="tab-panel hidden"
+            role="tabpanel"
+            aria-labelledby="tab-btn-settings"
+          >
+            <form id="settings-form" class="settings-form" novalidate>
+              <!-- UZAKTAN ERİŞİM İZİNLERİ (Yalnızca 3 Dokunsal Switch) -->
+              <section class="console-section" aria-labelledby="heading-remote-perms">
+                <div class="section-head">
+                  <h2 id="heading-remote-perms" class="section-label">Uzaktan Erişim İzinleri</h2>
                 </div>
-                <button type="button" id="btn-add-root-row" class="btn btn-secondary btn-sm">
-                  + Klasör Ekle
-                </button>
-              </div>
-              <div class="card-body">
-                <div id="settings-roots-list" class="roots-editor-list"></div>
-                <span class="field-hint">
-                  İpucu: Birden fazla klasörü aynı anda yapıştırabilirsiniz; her satır ayrı klasör olarak eklenir.
-                </span>
-              </div>
-            </article>
 
-            <!-- MODÜLLER -->
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Modüller</h2>
-                  <p class="card-subtitle">P2P yanıtlarında ve mobil uygulamada etkin olacak veri kaynaklarını seçin.</p>
-                </div>
-              </div>
-              <div class="card-body">
-                <div class="modules-grid">
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Git</span>
-                      <span class="toggle-desc">Dal, değişiklik ve commit özeti</span>
+                <div class="switch-list">
+                  <label class="switch-row">
+                    <span class="switch-copy">
+                      <span class="switch-title">Log Akışı</span>
+                      <span class="switch-desc">Eşli cihazlara proje log satırlarını aktar</span>
                     </span>
                     <span class="switch">
-                      <input type="checkbox" id="mod-git" />
+                      <input type="checkbox" id="cfg-allow-remote-logs" />
                       <span class="switch-slider" aria-hidden="true"></span>
                     </span>
                   </label>
 
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">BMAD</span>
-                      <span class="toggle-desc">Sprint ve hikâye ilerlemesi</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="mod-bmad" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Ralph</span>
-                      <span class="toggle-desc">Otonom görev döngüsü takibi</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="mod-ralph" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">AGY Kullanımı</span>
-                      <span class="toggle-desc">Antigravity kota ve kullanım</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="mod-agy-usage" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">DeepSeek Bakiyesi</span>
-                      <span class="toggle-desc">API bakiye ve günlük tüketim</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="mod-deepseek-balance" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-card">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Antigravity İstatistikleri</span>
-                      <span class="toggle-desc">Oturum ve aktivite metrikleri</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="mod-antigravity-stats" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-                </div>
-              </div>
-            </article>
-
-            <!-- UZAKTAN KONTROL -->
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Uzaktan Kontrol</h2>
-                  <p class="card-subtitle">Eşleştirilmiş mobil cihazların proje süreçlerini başlatma ve durdurma yetkileri.</p>
-                </div>
-              </div>
-              <div class="card-body">
-                <div class="toggle-list">
-                  <label class="toggle-row">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Uzaktan Durdurmaya İzin Ver</span>
-                      <span class="toggle-desc">Telefon uygulamasından aktif proje süreçlerini durdurma yetkisi.</span>
-                    </span>
-                    <span class="switch">
-                      <input type="checkbox" id="cfg-allow-remote-stop" />
-                      <span class="switch-slider" aria-hidden="true"></span>
-                    </span>
-                  </label>
-
-                  <label class="toggle-row">
-                    <span class="toggle-copy">
-                      <span class="toggle-title">Uzaktan Başlatmaya İzin Ver</span>
-                      <span class="toggle-desc">Telefon uygulamasından tanımlı proje görevlerini başlatma yetkisi.</span>
+                  <label class="switch-row">
+                    <span class="switch-copy">
+                      <span class="switch-title">Başlatma İzni</span>
+                      <span class="switch-desc">Onaylı proje görevlerini uzaktan başlat</span>
                     </span>
                     <span class="switch">
                       <input type="checkbox" id="cfg-allow-remote-start" />
                       <span class="switch-slider" aria-hidden="true"></span>
                     </span>
                   </label>
-                  <span class="field-hint">
-                    Projelerde Başlat butonunun görünmesi için <code>~/.vergil/config.yaml</code> içinde ilgili proje için <code>project_runners</code> komutu tanımlanmalıdır.
-                  </span>
-                </div>
-              </div>
-            </article>
 
-            <!-- DEEPSEEK -->
-            <article class="card" id="settings-deepseek-card">
-              <div class="card-header">
-                <div>
-                  <h2>DeepSeek</h2>
-                  <p class="card-subtitle">API anahtarı ortam değişkeni, USD bazlı bakiye eşikleri ve ek token kayıt yolları.</p>
+                  <label class="switch-row">
+                    <span class="switch-copy">
+                      <span class="switch-title">Durdurma İzni</span>
+                      <span class="switch-desc">Aktif ajan süreçlerini uzaktan durdur</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-allow-remote-stop" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
                 </div>
-              </div>
-              <div class="card-body">
-                <div class="form-grid-3">
+              </section>
+
+              <!-- İZLENEN KLASÖRLER -->
+              <section class="console-section" id="settings-roots-section" aria-labelledby="heading-settings-roots">
+                <div class="section-head">
+                  <div class="section-title-row">
+                    <h2 id="heading-settings-roots" class="section-label">İzlenen Klasörler</h2>
+                    <span id="settings-roots-count" class="section-count mono">0</span>
+                  </div>
+                  <button type="button" id="btn-pick-folder-settings" class="btn btn-outline btn-sm">
+                    + Klasör Seç
+                  </button>
+                </div>
+
+                <p id="settings-roots-empty" class="empty-line hidden">
+                  İzlenen klasör tanımlı değil.
+                </p>
+
+                <ul id="settings-roots-list" class="flat-list" aria-label="Ayarlar izlenen klasörler"></ul>
+              </section>
+
+              <!-- DEEPSEEK (Kompakt Satır + Ek Kayıt Yolları) -->
+              <section class="console-section" id="settings-deepseek-section" aria-labelledby="heading-deepseek">
+                <div class="section-head">
+                  <h2 id="heading-deepseek" class="section-label">DeepSeek</h2>
+                </div>
+
+                <div class="deepseek-row">
                   <label class="field">
-                    <span class="field-label">API Anahtarı Ortam Değişkeni</span>
+                    <span class="field-label">API Ortam Değişkeni</span>
                     <input
                       type="text"
                       id="cfg-deepseek-env"
@@ -539,88 +418,74 @@
                   </label>
                 </div>
 
-                <div class="settings-subsection">
-                  <div class="subsection-header">
-                    <h3 class="subsection-title">Ek DeepSeek Token Kayıt Yolları (Dosya veya Klasör)</h3>
-                    <p class="field-hint">
-                      Varsayılan <code>~/.vergil/usage-ledger.jsonl</code> dosyasına ek olarak tekil <code>.jsonl</code> dosyaları veya 3 seviye derinliğe kadar DeepSeek <code>.jsonl</code> kayıtları içeren klasörler eklenebilir.
-                    </p>
-                  </div>
-
-                  <p id="deepseek-ledger-empty" class="ledger-paths-empty hidden">
-                    Henüz ek kayıt yolu eklenmemiş.
+                <div class="ledger-subblock">
+                  <span class="field-label">Ek Token Kayıt Yolları</span>
+                  <p id="deepseek-ledger-empty" class="empty-line empty-line-sm hidden">
+                    Varsayılan <code>~/.vergil/usage-ledger.jsonl</code> dışında ek yol yok.
                   </p>
-
                   <ul
                     id="deepseek-ledger-list"
-                    class="folder-chip-list"
+                    class="flat-list"
                     aria-label="Ek DeepSeek token kayıt yolları"
                   ></ul>
-
                   <div class="inline-add-row">
                     <input
                       type="text"
                       id="cfg-deepseek-ledger-input"
                       class="input mono"
-                      placeholder="Örn: ~/.vergil/extra-ledger.jsonl"
+                      placeholder="~/.vergil/extra-ledger.jsonl"
                       autocomplete="off"
                       spellcheck="false"
                       aria-label="Yeni DeepSeek token kayıt yolu"
                     />
-                    <button
-                      type="button"
-                      id="btn-add-deepseek-ledger"
-                      class="btn btn-secondary"
-                    >
+                    <button type="button" id="btn-add-deepseek-ledger" class="btn btn-outline btn-sm">
                       Ekle
                     </button>
                   </div>
                 </div>
-              </div>
-            </article>
+              </section>
 
-            <!-- WINDOWS BAŞLANGIÇTA ÇALIŞTIR -->
-            <article class="card">
-              <div class="card-header">
-                <div>
-                  <h2>Windows Başlangıç</h2>
-                  <p class="card-subtitle">Oturum açıldığında Vergil'in sistem tepsisinde otomatik başlatılması.</p>
+              <!-- SİSTEM -->
+              <section class="console-section" aria-labelledby="heading-system">
+                <div class="section-head">
+                  <h2 id="heading-system" class="section-label">Sistem</h2>
+                </div>
+
+                <div class="switch-list">
+                  <label class="switch-row">
+                    <span class="switch-copy">
+                      <span class="switch-title">Windows Başlangıçta Çalıştır</span>
+                      <span class="switch-desc">Oturum açıldığında sistem tepsisinde P2P hazır olarak başlat</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-autostart" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <!-- KAYDET ÇUBUĞU -->
+              <div class="save-bar">
+                <div class="config-meta">
+                  <span class="config-meta-label">Yapılandırma:</span>
+                  <code id="config-path-value" class="config-path-value mono">—</code>
+                </div>
+                <div class="save-bar-actions">
+                  <button type="button" id="btn-reset-settings" class="btn btn-ghost btn-sm">
+                    Geri Al
+                  </button>
+                  <button type="submit" id="btn-save-settings" class="btn btn-amber btn-sm">
+                    Ayarları Kaydet
+                  </button>
                 </div>
               </div>
-              <div class="card-body">
-                <label class="toggle-row">
-                  <span class="toggle-copy">
-                    <span class="toggle-title">Windows Başlangıçta Çalıştır</span>
-                    <span class="toggle-desc">Bilgisayar açıldığında Vergil sistem tepsisinde ve P2P hazır durumda otomatik başlar.</span>
-                  </span>
-                  <span class="switch">
-                    <input type="checkbox" id="cfg-autostart" />
-                    <span class="switch-slider" aria-hidden="true"></span>
-                  </span>
-                </label>
-              </div>
-            </article>
 
-            <!-- KAYDET ÇUBUĞU -->
-            <div class="save-bar">
               <div id="settings-feedback" class="save-feedback hidden" role="status"></div>
-              <div class="save-bar-actions">
-                <button type="button" id="btn-reset-settings" class="btn btn-ghost">
-                  Değişiklikleri Geri Al
-                </button>
-                <button type="submit" id="btn-save-settings" class="btn btn-primary">
-                  Ayarları Kaydet
-                </button>
-              </div>
-            </div>
-
-            <footer class="config-footer">
-              <span class="config-footer-label">Yapılandırma Dosyası:</span>
-              <code id="config-path-value" class="config-path-value">—</code>
-            </footer>
-          </form>
-        </section>
-      </main>
+            </form>
+          </section>
+        </main>
+      </div>
     </div>
 
     <script src="app.js" defer></script>

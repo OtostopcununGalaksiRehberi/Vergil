@@ -253,101 +253,131 @@ pub fn setup_tray_with_error(
     Ok(handles)
 }
 
-/// Generate an in-memory 32x32 RGBA Tauri [`Image`] featuring the 03 Tutulma (Eclipse)
-/// sentinel ring, vertical amber light slit, and micro status dot on a dark rounded square.
+/// Generate an in-memory 32x32 RGBA Tauri [`Image`] featuring the transparent-background
+/// 03 Tutulma (Eclipse) curved warm cream arc, tapered Spice Amber crescent, and micro status dot.
 pub fn build_tray_icon(running: bool) -> Image<'static> {
     Image::new_owned(build_tray_icon_rgba(running), ICON_SIZE, ICON_SIZE)
 }
 
-/// Generate raw 32x32 RGBA pixel bytes for the Vergil 03 Tutulma tray icon.
+/// Generate raw 32x32 RGBA pixel bytes for the Vergil 03 Tutulma tray icon on a transparent canvas.
 pub fn build_tray_icon_rgba(running: bool) -> Vec<u8> {
     let size = ICON_SIZE as usize;
     let mut pixels = vec![0u8; size * size * 4];
 
-    let bg_color = [11u8, 18, 36]; // #0B1224
-    let border_color = [36u8, 52, 82]; // #243452
-    let ring_color = [245u8, 230, 181]; // #F5E6B5
-    let slit_color = [217u8, 119, 6]; // #D97706
+    let cream_color = [245u8, 230, 181]; // #F5E6B5
+    let amber_color = [217u8, 119, 6]; // #D97706
     let status_color = if running {
         [16u8, 185, 129] // #10B981 emerald green
     } else {
         [208u8, 47, 47] // #D02F2F crimson
     };
 
+    // Unified 03 Tutulma geometry in normalized [-1, 1] coordinates (zero straight lines).
+    const THETA: f32 = 28.0_f32 * std::f32::consts::PI / 180.0;
+    const ARC_CX: f32 = -0.07;
+    const ARC_CY: f32 = -0.04;
+    const ARC_R: f32 = 0.59;
+    const ARC_HALF_W: f32 = 0.135;
+    const ARC_HALF_SPAN: f32 = 108.0_f32 * std::f32::consts::PI / 180.0;
+    const CRES_OUT_R: f32 = 0.68;
+    const CRES_OFFSET: f32 = 0.58;
+    const CRES_IN_R: f32 = 1.01;
+
+    let ux = THETA.cos();
+    let uy = THETA.sin();
+    let arc_center_angle = THETA + std::f32::consts::PI;
+    let rot_cos = (-arc_center_angle).cos();
+    let rot_sin = (-arc_center_angle).sin();
+    let sc_x = ARC_HALF_SPAN.cos();
+    let sc_y = ARC_HALF_SPAN.sin();
+
+    let cres_out_cx = 0.16 * ux;
+    let cres_out_cy = 0.16 * uy;
+    let cres_in_cx = cres_out_cx - CRES_OFFSET * ux;
+    let cres_in_cy = cres_out_cy - CRES_OFFSET * uy;
+
+    let scale = 16.0_f32 * 0.96; // 15.36 px per normalized unit
+
     for y in 0..size {
         for x in 0..size {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
-            let dx = px - 16.0;
-            let dy = py - 16.0;
+            let nx = (px - 16.0) / scale;
+            let ny = (py - 16.0) / scale;
 
-            // Signed distance to a rounded square centered at (16, 16), half-extent 15, radius 6.5.
-            let sdf_box = rounded_box_sdf(dx, dy, 15.0, 15.0, 6.5);
-            if sdf_box > 0.75 {
-                continue;
+            // 1. Thick ~216-deg warm cream eclipse arc with rounded caps.
+            let adx = nx - ARC_CX;
+            let ady = ny - ARC_CY;
+            let rx = adx * rot_cos - ady * rot_sin;
+            let ry = (adx * rot_sin + ady * rot_cos).abs();
+            let sdf_arc_norm = if rx * sc_y >= ry * sc_x {
+                (rx.hypot(ry) - ARC_R).abs() - ARC_HALF_W
+            } else {
+                (rx - ARC_R * sc_x).hypot(ry - ARC_R * sc_y) - ARC_HALF_W
+            };
+            let arc_alpha = smooth_coverage(sdf_arc_norm * scale);
+
+            // 2. Curved tapered Spice Amber eclipse crescent (lune = outer circle minus inner circle).
+            let d_out = (nx - cres_out_cx).hypot(ny - cres_out_cy) - CRES_OUT_R;
+            let d_in = CRES_IN_R - (nx - cres_in_cx).hypot(ny - cres_in_cy);
+            let sdf_cres_norm = d_out.max(d_in);
+            let cres_alpha = smooth_coverage(sdf_cres_norm * scale);
+
+            // Composite cream arc + amber crescent over transparent canvas.
+            let mut out_rgb = [0.0_f32; 3];
+            let mut out_a = 0.0_f32;
+
+            if arc_alpha > 0.0 {
+                out_rgb = [
+                    cream_color[0] as f32 * arc_alpha,
+                    cream_color[1] as f32 * arc_alpha,
+                    cream_color[2] as f32 * arc_alpha,
+                ];
+                out_a = arc_alpha;
+            }
+            if cres_alpha > 0.0 {
+                let inv = 1.0 - cres_alpha;
+                out_rgb[0] = amber_color[0] as f32 * cres_alpha + out_rgb[0] * inv;
+                out_rgb[1] = amber_color[1] as f32 * cres_alpha + out_rgb[1] * inv;
+                out_rgb[2] = amber_color[2] as f32 * cres_alpha + out_rgb[2] * inv;
+                out_a = cres_alpha + out_a * inv;
             }
 
-            let box_alpha = smooth_coverage(sdf_box);
-            let border_cov = smooth_coverage(-(sdf_box + 1.15));
-            let mut color = blend_rgb(bg_color, border_color, border_cov);
+            // 3. Bottom-right micro status dot (#10B981 / #D02F2F) with clean transparent knockout ring.
+            let dist_dot = (px - 27.0).hypot(py - 27.0);
+            if dist_dot < 4.3 {
+                let knockout = smooth_coverage(dist_dot - 3.5);
+                let keep = 1.0 - knockout;
+                out_rgb[0] *= keep;
+                out_rgb[1] *= keep;
+                out_rgb[2] *= keep;
+                out_a *= keep;
 
-            // 03 Tutulma: split circular sentinel ring (R_in = 6.25, R_out = 9.5) with vertical channel.
-            let radius = (dx * dx + dy * dy).sqrt();
-            let dist_ring = (radius - 7.875).abs() - 1.625;
-            let dist_channel = 2.4 - dx.abs();
-            let sdf_arcs = dist_ring.max(dist_channel);
-            if sdf_arcs < 0.75 {
-                let cov = smooth_coverage(sdf_arcs);
-                color = blend_rgb(color, ring_color, cov);
-            }
-
-            // Vertical Arrakis Spice Amber light slit bisecting the sentinel ring.
-            let sdf_slit = rounded_box_sdf(dx, dy, 1.0, 11.5, 0.95);
-            if sdf_slit < 0.75 {
-                let cov = smooth_coverage(sdf_slit);
-                color = blend_rgb(color, slit_color, cov);
-            }
-
-            // Micro status indicator dot in the bottom-right corner with a subtle dark halo.
-            let dist_dot = ((px - 25.5).powi(2) + (py - 25.5).powi(2)).sqrt();
-            if dist_dot < 4.2 {
-                let halo_cov = smooth_coverage(dist_dot - 3.6);
-                color = blend_rgb(color, bg_color, halo_cov);
-                let dot_cov = smooth_coverage(dist_dot - 2.5);
-                color = blend_rgb(color, status_color, dot_cov);
+                let dot_alpha = smooth_coverage(dist_dot - 2.6);
+                if dot_alpha > 0.0 {
+                    let inv = 1.0 - dot_alpha;
+                    out_rgb[0] = status_color[0] as f32 * dot_alpha + out_rgb[0] * inv;
+                    out_rgb[1] = status_color[1] as f32 * dot_alpha + out_rgb[1] * inv;
+                    out_rgb[2] = status_color[2] as f32 * dot_alpha + out_rgb[2] * inv;
+                    out_a = dot_alpha + out_a * inv;
+                }
             }
 
             let offset = (y * size + x) * 4;
-            pixels[offset] = color[0];
-            pixels[offset + 1] = color[1];
-            pixels[offset + 2] = color[2];
-            pixels[offset + 3] = (box_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            if out_a > 0.001 {
+                pixels[offset] = (out_rgb[0] / out_a).round().clamp(0.0, 255.0) as u8;
+                pixels[offset + 1] = (out_rgb[1] / out_a).round().clamp(0.0, 255.0) as u8;
+                pixels[offset + 2] = (out_rgb[2] / out_a).round().clamp(0.0, 255.0) as u8;
+                pixels[offset + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
         }
     }
 
     pixels
 }
 
-fn rounded_box_sdf(dx: f32, dy: f32, bx: f32, by: f32, radius: f32) -> f32 {
-    let qx = dx.abs() - bx + radius;
-    let qy = dy.abs() - by + radius;
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    let inside = qx.max(qy).min(0.0);
-    outside + inside - radius
-}
-
 fn smooth_coverage(sdf: f32) -> f32 {
     (0.5 - sdf).clamp(0.0, 1.0)
-}
-
-fn blend_rgb(base: [u8; 3], overlay: [u8; 3], alpha: f32) -> [u8; 3] {
-    let a = alpha.clamp(0.0, 1.0);
-    let inv = 1.0 - a;
-    [
-        (base[0] as f32 * inv + overlay[0] as f32 * a).round() as u8,
-        (base[1] as f32 * inv + overlay[1] as f32 * a).round() as u8,
-        (base[2] as f32 * inv + overlay[2] as f32 * a).round() as u8,
-    ]
 }
 
 #[cfg(test)]
@@ -385,26 +415,28 @@ mod tests {
             [buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]]
         };
 
-        // Outer corners must be transparent due to the rounded squircle mask.
+        // Transparent canvas: outer corners and the eclipsed center void must be fully transparent
+        // (no dark background squircle box).
         assert_eq!(pixel(&running_rgba, 0, 0)[3], 0);
         assert_eq!(pixel(&running_rgba, 31, 0)[3], 0);
         assert_eq!(pixel(&running_rgba, 0, 31)[3], 0);
+        assert_eq!(pixel(&running_rgba, 31, 31)[3], 0);
+        assert_eq!(pixel(&running_rgba, 16, 16)[3], 0);
 
-        // Cream sentinel arcs (#F5E6B5) on the left (8, 16) and right (23, 16) halves.
-        assert_eq!(pixel(&running_rgba, 8, 16), [245, 230, 181, 255]);
-        assert_eq!(pixel(&running_rgba, 23, 16), [245, 230, 181, 255]);
+        // Warm cream (#F5E6B5) ~216-deg curved eclipse arc on the left (6, 16) and top (14, 6).
+        assert_eq!(pixel(&running_rgba, 6, 16), [245, 230, 181, 255]);
+        assert_eq!(pixel(&running_rgba, 14, 6), [245, 230, 181, 255]);
 
-        // Dark background separator channel (#0B1224) cleanly dividing the ring and slit.
-        assert_eq!(pixel(&running_rgba, 14, 16), [11, 18, 36, 255]);
-        assert_eq!(pixel(&running_rgba, 17, 16), [11, 18, 36, 255]);
+        // Clean transparent negative-space channel between the cream arc and amber crescent.
+        assert_eq!(pixel(&running_rgba, 22, 11)[3], 0);
 
-        // Vertical Arrakis Spice Amber slit (#D97706) through the center and upper span.
-        assert_eq!(pixel(&running_rgba, 16, 16), [217, 119, 6, 255]);
-        assert_eq!(pixel(&running_rgba, 16, 6), [217, 119, 6, 255]);
+        // Curved tapered Spice Amber (#D97706) eclipse crescent belly on the right / lower-right.
+        assert_eq!(pixel(&running_rgba, 25, 20), [217, 119, 6, 255]);
+        assert_eq!(pixel(&running_rgba, 26, 17), [217, 119, 6, 255]);
 
         // Bottom-right micro status dot: emerald green (#10B981) when running, crimson (#D02F2F) when stopped.
-        assert_eq!(pixel(&running_rgba, 25, 25), [16, 185, 129, 255]);
-        assert_eq!(pixel(&stopped_rgba, 25, 25), [208, 47, 47, 255]);
+        assert_eq!(pixel(&running_rgba, 27, 27), [16, 185, 129, 255]);
+        assert_eq!(pixel(&stopped_rgba, 27, 27), [208, 47, 47, 255]);
 
         let img = build_tray_icon(true);
         assert_eq!(img.width(), ICON_SIZE);

@@ -22,10 +22,10 @@
     activeTab: "setup",
     appState: null,
     p2pStatus: null,
+    qrTotalSecs: DEFAULT_QR_TTL_SECS,
     qrRemainingSecs: 0,
     qrCountdownTimer: null,
-    qrExpiredNotice: false,
-    quickRoots: [],
+    watchRoots: [],
     deepseekLedgerPaths: [],
     statsRange: "all",
     statsData: null,
@@ -36,6 +36,7 @@
     busy: {
       refreshAll: false,
       save: false,
+      pickFolder: false,
       p2pStatus: false,
       issueQr: false,
       stats: false,
@@ -138,7 +139,7 @@
     }
     if (!raw) {
       return {
-        text: "Bağlanıyor / Yerel Ağ",
+        text: "Yerel Ağ / Bağlanıyor",
         tone: "tone-amber",
         title: "Röle bağlantısı kuruluyor veya yalnızca yerel ağ aktif.",
       };
@@ -146,13 +147,25 @@
     try {
       const parsed = new URL(raw);
       return {
-        text: "Bağlı (" + parsed.host + ")",
+        text: parsed.host,
         tone: "tone-green",
         title: raw,
       };
     } catch (_) {
-      return { text: "Bağlı (" + raw + ")", tone: "tone-green", title: raw };
+      return { text: raw, tone: "tone-green", title: raw };
     }
+  }
+
+  function normalizePathForCompare(pathStr) {
+    const cleaned = String(pathStr || "")
+      .trim()
+      .replace(/\\/g, "/");
+    const withoutTrailing =
+      cleaned.length > 1 ? cleaned.replace(/\/+$/, "") : cleaned;
+    const isWindows =
+      typeof navigator !== "undefined" &&
+      /win/i.test(navigator.platform || navigator.userAgent || "");
+    return isWindows ? withoutTrailing.toLowerCase() : withoutTrailing;
   }
 
   function showToast(message, tone) {
@@ -176,7 +189,7 @@
     if (tone !== "error") {
       state.toastTimer = setTimeout(function () {
         hideToast();
-      }, 4500);
+      }, 4200);
     }
   }
 
@@ -326,12 +339,12 @@
     }
   }
 
-  function renderTopStatus() {
+  function renderRailStatus() {
     const p2p = state.p2pStatus;
     const app = state.appState;
 
     if (!p2p && !app) {
-      els.serverStatusBadge.className = "badge badge-muted";
+      els.serverStatusRow.className = "rail-status is-muted";
       els.serverStatusText.textContent = "Yükleniyor…";
       els.serverErrorBanner.classList.add("hidden");
       return;
@@ -343,67 +356,136 @@
     const trimmedError = String(rawError).trim();
 
     if (running) {
-      els.serverStatusBadge.className = "badge badge-green";
+      els.serverStatusRow.className = "rail-status is-green";
       els.serverStatusText.textContent = "P2P Hazır";
+      els.serverStatusRow.title = "P2P Düğümü Aktif";
       els.serverErrorBanner.classList.add("hidden");
       els.serverErrorText.textContent = "";
     } else if (trimmedError) {
-      els.serverStatusBadge.className = "badge badge-red";
-      els.serverStatusText.textContent =
-        "Hata: " + summarizeError(trimmedError, 32);
+      els.serverStatusRow.className = "rail-status is-red";
+      els.serverStatusText.textContent = summarizeError(trimmedError, 24);
+      els.serverStatusRow.title = trimmedError;
       els.serverErrorText.textContent = trimmedError;
       els.serverErrorBanner.classList.remove("hidden");
     } else {
-      els.serverStatusBadge.className = "badge badge-red";
+      els.serverStatusRow.className = "rail-status is-red";
       els.serverStatusText.textContent = "P2P Kapalı";
+      els.serverStatusRow.title = "P2P Düğümü Kapalı";
       els.serverErrorBanner.classList.add("hidden");
       els.serverErrorText.textContent = "";
     }
   }
 
-  function renderQuickRoots() {
-    const app = state.appState;
-    const roots = state.quickRoots;
+  function renderWatchRootsList(listEl, emptyEl, countEl, instantSave) {
+    const roots = state.watchRoots;
+    countEl.textContent = String(roots.length);
+    listEl.replaceChildren();
 
-    els.quickRootsList.replaceChildren();
     if (roots.length === 0) {
-      els.quickRootsEmpty.classList.remove("hidden");
-    } else {
-      els.quickRootsEmpty.classList.add("hidden");
-      roots.forEach(function (path, index) {
-        const li = document.createElement("li");
-        li.className = "folder-chip";
-
-        const span = document.createElement("span");
-        span.className = "folder-chip-path";
-        span.textContent = path;
-
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.className = "btn btn-ghost btn-sm";
-        removeBtn.textContent = "Kaldır";
-        removeBtn.addEventListener("click", function () {
-          state.quickRoots.splice(index, 1);
-          renderQuickRoots();
-          renderSettingsRootsEditor(state.quickRoots);
-        });
-
-        li.appendChild(span);
-        li.appendChild(removeBtn);
-        els.quickRootsList.appendChild(li);
-      });
+      emptyEl.classList.remove("hidden");
+      listEl.classList.add("hidden");
+      return;
     }
 
-    if (!app || !app.configured) {
-      els.step1StatusBadge.className = "badge badge-amber";
-      els.step1StatusBadge.textContent = "Kaydedilmedi";
-    } else if (roots.length === 0) {
-      els.step1StatusBadge.className = "badge badge-amber";
-      els.step1StatusBadge.textContent = "Klasör Ekleyin";
-    } else {
-      els.step1StatusBadge.className = "badge badge-green";
-      els.step1StatusBadge.textContent =
-        "Kayıtlı (" + String(roots.length) + " klasör)";
+    emptyEl.classList.add("hidden");
+    listEl.classList.remove("hidden");
+
+    roots.forEach(function (folderPath, index) {
+      const li = document.createElement("li");
+      li.className = "flat-row";
+
+      const pathEl = document.createElement("span");
+      pathEl.className = "folder-path mono";
+      pathEl.textContent = folderPath;
+      pathEl.title = folderPath;
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn-row-danger";
+      removeBtn.textContent = "Kaldır";
+      removeBtn.disabled = state.busy.save || state.busy.pickFolder;
+      removeBtn.addEventListener("click", function () {
+        handleRemoveWatchRoot(index, instantSave);
+      });
+
+      li.appendChild(pathEl);
+      li.appendChild(removeBtn);
+      listEl.appendChild(li);
+    });
+  }
+
+  function renderAllWatchRoots() {
+    renderWatchRootsList(
+      els.quickRootsList,
+      els.quickRootsEmpty,
+      els.quickRootsCount,
+      true
+    );
+    renderWatchRootsList(
+      els.settingsRootsList,
+      els.settingsRootsEmpty,
+      els.settingsRootsCount,
+      false
+    );
+    const pickerDisabled = state.busy.pickFolder || state.busy.save;
+    els.btnPickFolderMain.disabled = pickerDisabled;
+    els.btnPickFolderSettings.disabled = pickerDisabled;
+  }
+
+  async function handlePickWatchFolder(instantSave) {
+    if (state.busy.pickFolder || state.busy.save) return;
+    state.busy.pickFolder = true;
+    renderAllWatchRoots();
+
+    try {
+      const picked = await invokeIpc("pick_watch_folder");
+      const trimmed = typeof picked === "string" ? picked.trim() : "";
+      if (!trimmed) {
+        return;
+      }
+
+      const candidateNorm = normalizePathForCompare(trimmed);
+      const exists = state.watchRoots.some(function (existing) {
+        return normalizePathForCompare(existing) === candidateNorm;
+      });
+      if (exists) {
+        showToast("Bu klasör zaten izleme listesinde.", "amber");
+        return;
+      }
+
+      const nextRoots = state.watchRoots.concat([trimmed]);
+      state.watchRoots = nextRoots;
+      renderAllWatchRoots();
+
+      if (instantSave) {
+        state.busy.pickFolder = false;
+        const input = buildSaveInputFromForm({ watch_roots: nextRoots });
+        await saveSettingsPayload(input, {
+          fromSettingsTab: false,
+          successMessage: "Klasör eklendi ve kaydedildi.",
+        });
+      }
+    } catch (err) {
+      showToast(formatError(err), "error");
+    } finally {
+      state.busy.pickFolder = false;
+      renderAllWatchRoots();
+    }
+  }
+
+  async function handleRemoveWatchRoot(index, instantSave) {
+    if (index < 0 || index >= state.watchRoots.length) return;
+    const nextRoots = state.watchRoots.slice();
+    nextRoots.splice(index, 1);
+    state.watchRoots = nextRoots;
+    renderAllWatchRoots();
+
+    if (instantSave) {
+      const input = buildSaveInputFromForm({ watch_roots: nextRoots });
+      await saveSettingsPayload(input, {
+        fromSettingsTab: false,
+        successMessage: "Klasör listeden kaldırıldı.",
+      });
     }
   }
 
@@ -414,20 +496,17 @@
       state.qrCountdownTimer = null;
     }
     state.qrRemainingSecs = 0;
-    state.qrExpiredNotice = markExpired;
     els.p2pQrSvgHost.replaceChildren();
     els.p2pQrActiveView.classList.add("hidden");
-    els.p2pQrCountdownBadge.classList.add("hidden");
     els.p2pQrExpiredView.classList.toggle("hidden", !markExpired);
+    els.p2pQrProgressBar.style.width = "0%";
   }
 
   function updateQrCountdownUi() {
-    const formatted = formatCountdown(state.qrRemainingSecs);
-    els.p2pQrCountdownValue.textContent = formatted;
-    els.p2pQrCountdownHint.textContent =
-      "Tek kullanımlık eşleştirme kodu — " +
-      formatted +
-      " sonra otomatik geçersiz olur.";
+    els.p2pQrCountdownValue.textContent = formatCountdown(state.qrRemainingSecs);
+    const total = Math.max(1, state.qrTotalSecs);
+    const ratio = Math.max(0, Math.min(1, state.qrRemainingSecs / total));
+    els.p2pQrProgressBar.style.width = String(ratio * 100) + "%";
   }
 
   function startQrCountdown(svgNode, ttlSecs) {
@@ -435,13 +514,16 @@
       clearInterval(state.qrCountdownTimer);
       state.qrCountdownTimer = null;
     }
-    state.qrExpiredNotice = false;
-    state.qrRemainingSecs = Math.max(1, Math.floor(Number(ttlSecs) || DEFAULT_QR_TTL_SECS));
+    const clampedTtl = Math.max(
+      1,
+      Math.floor(Number(ttlSecs) || DEFAULT_QR_TTL_SECS)
+    );
+    state.qrTotalSecs = clampedTtl;
+    state.qrRemainingSecs = clampedTtl;
 
     els.p2pQrSvgHost.replaceChildren(svgNode);
     els.p2pQrExpiredView.classList.add("hidden");
     els.p2pQrActiveView.classList.remove("hidden");
-    els.p2pQrCountdownBadge.classList.remove("hidden");
     updateQrCountdownUi();
 
     state.qrCountdownTimer = setInterval(function () {
@@ -458,14 +540,10 @@
     const p2p = state.p2pStatus;
 
     if (!p2p) {
-      els.p2pStatusBadge.className = "badge badge-muted";
-      els.p2pStatusText.textContent = state.busy.p2pStatus
-        ? "Kontrol ediliyor…"
-        : "Bilinmiyor";
       els.p2pNodeId.textContent = "—";
       els.p2pNodeId.removeAttribute("title");
       els.btnCopyNodeId.disabled = true;
-      els.p2pRelayStatus.className = "kv-value tone-muted";
+      els.p2pRelayStatus.className = "meta-value tone-muted";
       els.p2pRelayStatus.textContent = "—";
       els.p2pRelayStatus.removeAttribute("title");
       els.btnIssueP2pQr.disabled = true;
@@ -476,17 +554,6 @@
     const running = Boolean(p2p.running);
     const fullNodeId =
       typeof p2p.node_id === "string" ? p2p.node_id.trim() : "";
-
-    if (running) {
-      els.p2pStatusBadge.className = "badge badge-green";
-      els.p2pStatusText.textContent = "P2P Hazır";
-    } else if (p2p.server_error && String(p2p.server_error).trim()) {
-      els.p2pStatusBadge.className = "badge badge-red";
-      els.p2pStatusText.textContent = "P2P Hatası";
-    } else {
-      els.p2pStatusBadge.className = "badge badge-red";
-      els.p2pStatusText.textContent = "P2P Kapalı";
-    }
 
     if (fullNodeId) {
       els.p2pNodeId.textContent = shortenId(fullNodeId);
@@ -499,7 +566,7 @@
     }
 
     const relay = formatRelayDisplay(p2p.relay_url, running);
-    els.p2pRelayStatus.className = "kv-value " + relay.tone;
+    els.p2pRelayStatus.className = "meta-value " + relay.tone;
     els.p2pRelayStatus.textContent = relay.text;
     if (relay.title) {
       els.p2pRelayStatus.title = relay.title;
@@ -517,10 +584,7 @@
 
   function renderAuthorizedPeers(peers) {
     const list = Array.isArray(peers) ? peers : [];
-    els.p2pPeersCountBadge.textContent = String(list.length) + " cihaz";
-    els.p2pPeersCountBadge.className =
-      list.length > 0 ? "badge badge-green" : "badge badge-muted";
-
+    els.p2pPeersCount.textContent = String(list.length);
     els.p2pPeersList.replaceChildren();
 
     if (list.length === 0) {
@@ -539,7 +603,7 @@
         "İsimsiz Cihaz";
 
       const li = document.createElement("li");
-      li.className = "peer-item";
+      li.className = "flat-row peer-row";
 
       const info = document.createElement("div");
       info.className = "peer-info";
@@ -552,14 +616,14 @@
       metaEl.className = "peer-meta";
 
       const idEl = document.createElement("code");
-      idEl.className = "peer-id-code";
+      idEl.className = "peer-id-code mono";
       idEl.textContent = shortenId(peerId);
       if (peerId) {
         idEl.title = peerId;
       }
 
       const seenEl = document.createElement("span");
-      seenEl.textContent = "Son görülme: " + formatLastSeen(peer && peer.last_seen_unix_ms);
+      seenEl.textContent = formatLastSeen(peer && peer.last_seen_unix_ms);
 
       metaEl.appendChild(idEl);
       metaEl.appendChild(seenEl);
@@ -569,7 +633,7 @@
 
       const revokeBtn = document.createElement("button");
       revokeBtn.type = "button";
-      revokeBtn.className = "btn btn-danger-outline btn-sm";
+      revokeBtn.className = "btn-row-danger";
       const isRevoking = state.revokingPeers.has(peerId);
       revokeBtn.disabled = isRevoking || !peerId;
       revokeBtn.textContent = isRevoking ? "Kaldırılıyor…" : "Yetkiyi Kaldır";
@@ -595,7 +659,6 @@
     const copied = await copyTextToClipboard(nodeId);
     if (copied) {
       flashButtonLabel(els.btnCopyNodeId, "Kopyalandı", "Kopyala");
-      showToast("Node ID panoya kopyalandı.", "success");
     } else {
       showToast("Node ID panoya kopyalanamadı.", "error");
     }
@@ -620,15 +683,11 @@
           ? qr.expires_in_secs
           : DEFAULT_QR_TTL_SECS;
       startQrCountdown(svgNode, ttlSecs);
-      showToast(
-        "Tek kullanımlık eşleştirme QR kodu üretildi (2 dk geçerli).",
-        "success"
-      );
     } catch (err) {
       showToast(formatError(err), "error");
     } finally {
       state.busy.issueQr = false;
-      els.btnIssueP2pQr.textContent = "Yeni Eşleştirme QR'ı Üret (2 dk)";
+      els.btnIssueP2pQr.textContent = "Eşleştirme QR'ı Üret (2 dk)";
       renderP2pStatus();
     }
   }
@@ -648,7 +707,7 @@
           : [];
       }
       showToast(
-        "'" + deviceName + "' cihazının erişim yetkisi kaldırıldı.",
+        "'" + deviceName + "' cihazının yetkisi kaldırıldı.",
         "success"
       );
     } catch (err) {
@@ -657,93 +716,6 @@
       state.revokingPeers.delete(peerId);
       renderP2pStatus();
     }
-  }
-
-  function createRootEditorRow(initialValue) {
-    const row = document.createElement("div");
-    row.className = "root-editor-row";
-
-    const input = document.createElement("input");
-    input.type = "text";
-    input.className = "input mono";
-    input.placeholder = "Örn: C:\\Projects";
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    input.value = initialValue || "";
-
-    input.addEventListener("paste", function (event) {
-      const text =
-        event.clipboardData && typeof event.clipboardData.getData === "function"
-          ? event.clipboardData.getData("text")
-          : "";
-      if (!text || !text.includes("\n")) {
-        return;
-      }
-      const lines = text
-        .split(/\r?\n/)
-        .map(function (line) {
-          return line.trim();
-        })
-        .filter(Boolean);
-      if (lines.length <= 1) {
-        return;
-      }
-      event.preventDefault();
-      input.value = lines[0];
-      let anchor = row;
-      for (let i = 1; i < lines.length; i += 1) {
-        const nextRow = createRootEditorRow(lines[i]);
-        anchor.after(nextRow);
-        anchor = nextRow;
-      }
-    });
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "btn btn-ghost btn-sm";
-    removeBtn.textContent = "Sil";
-    removeBtn.addEventListener("click", function () {
-      row.remove();
-      if (els.settingsRootsList.children.length === 0) {
-        els.settingsRootsList.appendChild(createRootEditorRow(""));
-      }
-    });
-
-    row.appendChild(input);
-    row.appendChild(removeBtn);
-    return row;
-  }
-
-  function renderSettingsRootsEditor(roots) {
-    els.settingsRootsList.replaceChildren();
-    const items = Array.isArray(roots) && roots.length > 0 ? roots : [""];
-    items.forEach(function (rootPath) {
-      els.settingsRootsList.appendChild(createRootEditorRow(rootPath));
-    });
-  }
-
-  function collectSettingsRoots() {
-    const inputs = els.settingsRootsList.querySelectorAll("input");
-    const roots = [];
-    for (let i = 0; i < inputs.length; i += 1) {
-      const val = inputs[i].value.trim();
-      if (val) {
-        roots.push(val);
-      }
-    }
-    return roots;
-  }
-
-  function normalizePathForCompare(pathStr) {
-    const cleaned = String(pathStr || "")
-      .trim()
-      .replace(/\\/g, "/");
-    const withoutTrailing =
-      cleaned.length > 1 ? cleaned.replace(/\/+$/, "") : cleaned;
-    const isWindows =
-      typeof navigator !== "undefined" &&
-      /win/i.test(navigator.platform || navigator.userAgent || "");
-    return isWindows ? withoutTrailing.toLowerCase() : withoutTrailing;
   }
 
   function renderDeepseekLedgerPaths() {
@@ -761,15 +733,15 @@
 
     paths.forEach(function (entryPath, index) {
       const li = document.createElement("li");
-      li.className = "folder-chip";
+      li.className = "flat-row";
 
       const span = document.createElement("span");
-      span.className = "folder-chip-path";
+      span.className = "folder-path mono";
       span.textContent = entryPath;
 
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
-      removeBtn.className = "btn btn-ghost btn-sm";
+      removeBtn.className = "btn-row-danger";
       removeBtn.textContent = "Kaldır";
       removeBtn.addEventListener("click", function () {
         state.deepseekLedgerPaths.splice(index, 1);
@@ -817,18 +789,12 @@
   function populateSettingsForm(app) {
     if (!app || !app.config) return;
     const cfg = app.config;
-    const mods = cfg.modules || {};
 
     els.cfgAutostart.checked = Boolean(app.autostart_enabled);
-    els.cfgAllowRemoteStop.checked = Boolean(cfg.allow_remote_stop);
+    els.cfgAllowRemoteLogs.checked =
+      typeof cfg.allow_remote_logs === "boolean" ? cfg.allow_remote_logs : true;
     els.cfgAllowRemoteStart.checked = Boolean(cfg.allow_remote_start);
-
-    els.modGit.checked = Boolean(mods.git);
-    els.modBmad.checked = Boolean(mods.bmad);
-    els.modRalph.checked = Boolean(mods.ralph);
-    els.modAgyUsage.checked = Boolean(mods.agy_usage);
-    els.modDeepseekBalance.checked = Boolean(mods.deepseek_balance);
-    els.modAntigravityStats.checked = Boolean(mods.antigravity_stats);
+    els.cfgAllowRemoteStop.checked = Boolean(cfg.allow_remote_stop);
 
     els.cfgDeepseekEnv.value = cfg.deepseek_api_key_env || "DEEPSEEK_API_KEY";
     els.cfgWarnBalance.value =
@@ -836,17 +802,16 @@
     els.cfgDangerBalance.value =
       typeof cfg.danger_balance_usd === "number" ? String(cfg.danger_balance_usd) : "0.5";
 
-    const ledgerPaths = Array.isArray(cfg.deepseek_usage_ledger_paths)
+    state.deepseekLedgerPaths = Array.isArray(cfg.deepseek_usage_ledger_paths)
       ? cfg.deepseek_usage_ledger_paths.slice()
       : [];
-    state.deepseekLedgerPaths = ledgerPaths;
     els.deepseekLedgerInput.value = "";
     renderDeepseekLedgerPaths();
 
-    const roots = Array.isArray(cfg.watch_roots) ? cfg.watch_roots.slice() : [];
-    state.quickRoots = roots.slice();
-    renderQuickRoots();
-    renderSettingsRootsEditor(roots);
+    state.watchRoots = Array.isArray(cfg.watch_roots)
+      ? cfg.watch_roots.slice()
+      : [];
+    renderAllWatchRoots();
 
     els.configPathValue.textContent = app.config_path || "—";
   }
@@ -859,7 +824,11 @@
               return String(r).trim();
             })
             .filter(Boolean)
-        : collectSettingsRoots();
+        : state.watchRoots
+            .map(function (r) {
+              return String(r).trim();
+            })
+            .filter(Boolean);
 
     const warnRaw = els.cfgWarnBalance.value.trim();
     const dangerRaw = els.cfgDangerBalance.value.trim();
@@ -867,17 +836,10 @@
     const dangerBalance = dangerRaw === "" ? NaN : Number(dangerRaw);
 
     return {
+      allow_remote_logs: Boolean(els.cfgAllowRemoteLogs.checked),
       allow_remote_stop: Boolean(els.cfgAllowRemoteStop.checked),
       allow_remote_start: Boolean(els.cfgAllowRemoteStart.checked),
       watch_roots: watchRoots,
-      modules: {
-        git: Boolean(els.modGit.checked),
-        bmad: Boolean(els.modBmad.checked),
-        ralph: Boolean(els.modRalph.checked),
-        agy_usage: Boolean(els.modAgyUsage.checked),
-        deepseek_balance: Boolean(els.modDeepseekBalance.checked),
-        antigravity_stats: Boolean(els.modAntigravityStats.checked),
-      },
       deepseek_api_key_env: els.cfgDeepseekEnv.value.trim() || "DEEPSEEK_API_KEY",
       deepseek_usage_ledger_paths: state.deepseekLedgerPaths
         .map(function (p) {
@@ -922,7 +884,7 @@
     state.busy.save = true;
     els.btnSaveSettings.disabled = true;
     els.btnSaveSettings.textContent = "Kaydediliyor…";
-    els.btnQuickSave.disabled = true;
+    renderAllWatchRoots();
     if (fromSettingsTab) {
       setSettingsFeedback("", null);
     }
@@ -933,7 +895,7 @@
       state.statsLoaded = false;
       populateSettingsForm(updatedState);
       await refreshP2pStatus(true);
-      renderTopStatus();
+      renderRailStatus();
 
       if (fromSettingsTab) {
         setSettingsFeedback(successMessage, "success");
@@ -943,20 +905,24 @@
       const msg = formatError(err);
       if (fromSettingsTab) {
         setSettingsFeedback(msg, "error");
+      } else if (state.appState && state.appState.config) {
+        state.watchRoots = Array.isArray(state.appState.config.watch_roots)
+          ? state.appState.config.watch_roots.slice()
+          : [];
       }
       showToast(msg, "error");
     } finally {
       state.busy.save = false;
       els.btnSaveSettings.disabled = false;
       els.btnSaveSettings.textContent = "Ayarları Kaydet";
-      els.btnQuickSave.disabled = false;
+      renderAllWatchRoots();
     }
   }
 
   async function refreshAppState() {
     const appState = await invokeIpc("get_app_state");
     state.appState = appState;
-    renderTopStatus();
+    renderRailStatus();
     populateSettingsForm(appState);
   }
 
@@ -964,13 +930,12 @@
     if (state.busy.p2pStatus) return;
     state.busy.p2pStatus = true;
     els.btnP2pRefresh.disabled = true;
-    els.btnP2pRefresh.textContent = "Kontrol…";
     renderP2pStatus();
 
     try {
       const status = await invokeIpc("get_p2p_status");
       state.p2pStatus = status;
-      renderTopStatus();
+      renderRailStatus();
       renderP2pStatus();
     } catch (err) {
       if (!silent) {
@@ -979,7 +944,6 @@
     } finally {
       state.busy.p2pStatus = false;
       els.btnP2pRefresh.disabled = false;
-      els.btnP2pRefresh.textContent = "Durumu Yenile";
       renderP2pStatus();
     }
   }
@@ -1021,43 +985,44 @@
 
   function renderStatsStatus() {
     if (state.busy.stats) {
-      els.statsStatusBadge.className = "badge badge-blue";
+      els.statsStatusPill.className = "inline-status is-amber";
       els.statsStatusText.textContent = "Yükleniyor…";
       return;
     }
     if (state.statsError) {
-      els.statsStatusBadge.className = "badge badge-red";
+      els.statsStatusPill.className = "inline-status is-red";
       els.statsStatusText.textContent = "Yükleme Hatası";
       return;
     }
     if (state.statsData) {
-      els.statsStatusBadge.className = "badge badge-green";
+      els.statsStatusPill.className = "inline-status is-green";
       els.statsStatusText.textContent = "Güncel";
       return;
     }
-    els.statsStatusBadge.className = "badge badge-muted";
+    els.statsStatusPill.className = "inline-status is-muted";
     els.statsStatusText.textContent = "Hazır";
   }
 
-  function createStatsCardElement(card) {
+  function createStatsPanelElement(card) {
     const article = document.createElement("article");
-    article.className = "card stats-card";
+    article.className = "stats-panel";
     if (card && typeof card.id === "string" && card.id.trim()) {
       article.setAttribute("data-card-id", card.id.trim());
     }
 
-    const header = document.createElement("div");
-    header.className = "card-header stats-card-header";
+    const head = document.createElement("div");
+    head.className = "stats-panel-head";
 
     const title = document.createElement("h2");
+    title.className = "stats-panel-title";
     title.textContent =
       card && typeof card.title === "string" && card.title.trim()
         ? card.title.trim()
         : "İstatistik";
-    header.appendChild(title);
+    head.appendChild(title);
 
-    const badges = document.createElement("div");
-    badges.className = "stats-card-badges";
+    const tags = document.createElement("div");
+    tags.className = "stats-tags";
 
     if (
       card &&
@@ -1066,33 +1031,30 @@
       String(card.badge).trim() !== ""
     ) {
       const badgeEl = document.createElement("span");
-      badgeEl.className = "badge badge-blue";
+      badgeEl.className = "stats-tag mono";
       badgeEl.textContent = String(card.badge).trim();
-      badges.appendChild(badgeEl);
+      tags.appendChild(badgeEl);
     }
 
     if (card && Boolean(card.stale)) {
       const staleEl = document.createElement("span");
-      staleEl.className = "badge badge-amber";
+      staleEl.className = "stats-tag stats-tag-stale";
       staleEl.textContent = "Eski Veri";
-      badges.appendChild(staleEl);
+      tags.appendChild(staleEl);
     }
 
-    if (badges.childNodes.length > 0) {
-      header.appendChild(badges);
+    if (tags.childNodes.length > 0) {
+      head.appendChild(tags);
     }
 
-    article.appendChild(header);
-
-    const body = document.createElement("div");
-    body.className = "card-body stats-card-body";
+    article.appendChild(head);
 
     const rows = card && Array.isArray(card.rows) ? card.rows : [];
     if (rows.length === 0) {
       const emptyMsg = document.createElement("p");
-      emptyMsg.className = "stats-card-empty";
+      emptyMsg.className = "empty-line";
       emptyMsg.textContent = "Gösterilecek satır yok.";
-      body.appendChild(emptyMsg);
+      article.appendChild(emptyMsg);
     } else {
       const list = document.createElement("dl");
       list.className = "stats-rows";
@@ -1121,10 +1083,9 @@
         list.appendChild(rowEl);
       });
 
-      body.appendChild(list);
+      article.appendChild(list);
     }
 
-    article.appendChild(body);
     return article;
   }
 
@@ -1144,13 +1105,13 @@
 
     if (!state.statsData) {
       if (state.busy.stats) {
-        els.statsEmptyText.textContent = "İstatistikler yükleniyor…";
-        els.statsEmptyCard.classList.remove("hidden");
+        els.statsEmptyLine.textContent = "İstatistikler yükleniyor…";
+        els.statsEmptyLine.classList.remove("hidden");
       } else if (state.statsError) {
-        els.statsEmptyCard.classList.add("hidden");
+        els.statsEmptyLine.classList.add("hidden");
       } else {
-        els.statsEmptyText.textContent = "İstatistik verisi bulunamadı.";
-        els.statsEmptyCard.classList.remove("hidden");
+        els.statsEmptyLine.textContent = "İstatistik verisi bulunamadı.";
+        els.statsEmptyLine.classList.remove("hidden");
       }
 
       els.statsNoteText.textContent = "";
@@ -1165,12 +1126,12 @@
 
     const cards = Array.isArray(state.statsData.cards) ? state.statsData.cards : [];
     if (cards.length === 0) {
-      els.statsEmptyText.textContent = "İstatistik verisi bulunamadı.";
-      els.statsEmptyCard.classList.remove("hidden");
+      els.statsEmptyLine.textContent = "İstatistik verisi bulunamadı.";
+      els.statsEmptyLine.classList.remove("hidden");
     } else {
-      els.statsEmptyCard.classList.add("hidden");
+      els.statsEmptyLine.classList.add("hidden");
       cards.forEach(function (card) {
-        els.statsCardsGrid.appendChild(createStatsCardElement(card));
+        els.statsCardsGrid.appendChild(createStatsPanelElement(card));
       });
     }
 
@@ -1245,7 +1206,7 @@
     if (state.busy.refreshAll) return;
     state.busy.refreshAll = true;
     els.btnRefreshAll.disabled = true;
-    els.btnRefreshAll.textContent = "Yenileniyor…";
+    els.btnRefreshLabel.textContent = "…";
 
     try {
       const tasks = [refreshAppState(), refreshP2pStatus(true)];
@@ -1262,7 +1223,7 @@
     } finally {
       state.busy.refreshAll = false;
       els.btnRefreshAll.disabled = false;
-      els.btnRefreshAll.textContent = "Yenile";
+      els.btnRefreshLabel.textContent = "Yenile";
     }
   }
 
@@ -1277,25 +1238,12 @@
     }
   }
 
-  function handleQuickAddRoot() {
-    const raw = els.quickRootInput.value.trim();
-    if (!raw) {
-      els.quickRootInput.focus();
-      return;
-    }
-    if (!state.quickRoots.includes(raw)) {
-      state.quickRoots.push(raw);
-    }
-    els.quickRootInput.value = "";
-    renderQuickRoots();
-    renderSettingsRootsEditor(state.quickRoots);
-  }
-
   function bindElements() {
-    els.serverStatusBadge = document.getElementById("server-status-badge");
+    els.serverStatusRow = document.getElementById("server-status-row");
     els.serverStatusText = document.getElementById("server-status-text");
     els.btnOpenLog = document.getElementById("btn-open-log");
     els.btnRefreshAll = document.getElementById("btn-refresh-all");
+    els.btnRefreshLabel = document.getElementById("btn-refresh-label");
 
     els.serverErrorBanner = document.getElementById("server-error-banner");
     els.serverErrorText = document.getElementById("server-error-text");
@@ -1310,66 +1258,53 @@
     els.panelStats = document.getElementById("panel-stats");
     els.panelSettings = document.getElementById("panel-settings");
 
-    // Stats Tab
+    // Bağlantı & QR
+    els.quickRootsCount = document.getElementById("quick-roots-count");
+    els.quickRootsEmpty = document.getElementById("quick-roots-empty");
+    els.quickRootsList = document.getElementById("quick-roots-list");
+    els.btnPickFolderMain = document.getElementById("btn-pick-folder-main");
+
+    els.p2pPeersCount = document.getElementById("p2p-peers-count");
+    els.p2pPeersEmpty = document.getElementById("p2p-peers-empty");
+    els.p2pPeersList = document.getElementById("p2p-peers-list");
+    els.btnP2pRefresh = document.getElementById("btn-p2p-refresh");
+
+    els.p2pNodeId = document.getElementById("p2p-node-id");
+    els.btnCopyNodeId = document.getElementById("btn-copy-node-id");
+    els.p2pRelayStatus = document.getElementById("p2p-relay-status");
+    els.btnIssueP2pQr = document.getElementById("btn-issue-p2p-qr");
+    els.p2pQrActiveView = document.getElementById("p2p-qr-active-view");
+    els.p2pQrSvgHost = document.getElementById("p2p-qr-svg-host");
+    els.p2pQrCountdownValue = document.getElementById("p2p-qr-countdown-value");
+    els.p2pQrProgressBar = document.getElementById("p2p-qr-progress-bar");
+    els.p2pQrExpiredView = document.getElementById("p2p-qr-expired-view");
+
+    // İstatistikler
     els.statsRangeButtons = Array.from(
       document.querySelectorAll("[data-stats-range]")
     );
-    els.statsStatusBadge = document.getElementById("stats-status-badge");
+    els.statsStatusPill = document.getElementById("stats-status-pill");
     els.statsStatusText = document.getElementById("stats-status-text");
     els.statsErrorBanner = document.getElementById("stats-error-banner");
     els.statsErrorText = document.getElementById("stats-error-text");
-    els.statsEmptyCard = document.getElementById("stats-empty-card");
-    els.statsEmptyText = document.getElementById("stats-empty-text");
+    els.statsEmptyLine = document.getElementById("stats-empty-line");
     els.statsCardsGrid = document.getElementById("stats-cards-grid");
     els.statsFooter = document.getElementById("stats-footer");
     els.statsNoteText = document.getElementById("stats-note-text");
     els.statsUpdatedRow = document.getElementById("stats-updated-row");
     els.statsGeneratedAt = document.getElementById("stats-generated-at");
 
-    // Step 1
-    els.step1StatusBadge = document.getElementById("step1-status-badge");
-    els.quickRootsEmpty = document.getElementById("quick-roots-empty");
-    els.quickRootsList = document.getElementById("quick-roots-list");
-    els.quickRootInput = document.getElementById("quick-root-input");
-    els.btnQuickAddRoot = document.getElementById("btn-quick-add-root");
-    els.btnQuickSave = document.getElementById("btn-quick-save");
-    els.btnGotoSettingsRoots = document.getElementById("btn-goto-settings-roots");
-
-    // Step 2: P2P & Authorized Peers
-    els.p2pStatusBadge = document.getElementById("p2p-status-badge");
-    els.p2pStatusText = document.getElementById("p2p-status-text");
-    els.btnP2pRefresh = document.getElementById("btn-p2p-refresh");
-    els.p2pNodeId = document.getElementById("p2p-node-id");
-    els.btnCopyNodeId = document.getElementById("btn-copy-node-id");
-    els.p2pRelayStatus = document.getElementById("p2p-relay-status");
-    els.btnIssueP2pQr = document.getElementById("btn-issue-p2p-qr");
-    els.p2pQrCountdownBadge = document.getElementById("p2p-qr-countdown-badge");
-    els.p2pQrCountdownValue = document.getElementById("p2p-qr-countdown-value");
-    els.p2pQrActiveView = document.getElementById("p2p-qr-active-view");
-    els.p2pQrSvgHost = document.getElementById("p2p-qr-svg-host");
-    els.p2pQrCountdownHint = document.getElementById("p2p-qr-countdown-hint");
-    els.p2pQrExpiredView = document.getElementById("p2p-qr-expired-view");
-    els.p2pPeersCountBadge = document.getElementById("p2p-peers-count-badge");
-    els.p2pPeersEmpty = document.getElementById("p2p-peers-empty");
-    els.p2pPeersList = document.getElementById("p2p-peers-list");
-
-    // Settings Form
+    // Ayarlar
     els.settingsForm = document.getElementById("settings-form");
+    els.cfgAllowRemoteLogs = document.getElementById("cfg-allow-remote-logs");
+    els.cfgAllowRemoteStart = document.getElementById("cfg-allow-remote-start");
+    els.cfgAllowRemoteStop = document.getElementById("cfg-allow-remote-stop");
     els.cfgAutostart = document.getElementById("cfg-autostart");
 
-    els.settingsRootsCard = document.getElementById("settings-roots-card");
+    els.settingsRootsCount = document.getElementById("settings-roots-count");
+    els.settingsRootsEmpty = document.getElementById("settings-roots-empty");
     els.settingsRootsList = document.getElementById("settings-roots-list");
-    els.btnAddRootRow = document.getElementById("btn-add-root-row");
-
-    els.cfgAllowRemoteStop = document.getElementById("cfg-allow-remote-stop");
-    els.cfgAllowRemoteStart = document.getElementById("cfg-allow-remote-start");
-
-    els.modGit = document.getElementById("mod-git");
-    els.modBmad = document.getElementById("mod-bmad");
-    els.modRalph = document.getElementById("mod-ralph");
-    els.modAgyUsage = document.getElementById("mod-agy-usage");
-    els.modDeepseekBalance = document.getElementById("mod-deepseek-balance");
-    els.modAntigravityStats = document.getElementById("mod-antigravity-stats");
+    els.btnPickFolderSettings = document.getElementById("btn-pick-folder-settings");
 
     els.cfgDeepseekEnv = document.getElementById("cfg-deepseek-env");
     els.cfgWarnBalance = document.getElementById("cfg-warn-balance");
@@ -1392,7 +1327,7 @@
     });
     els.btnToastClose.addEventListener("click", hideToast);
 
-    // Tabs + keyboard navigation
+    // Rail Navigation + Keyboard Arrows (Vertical & Horizontal)
     els.tabBtnSetup.addEventListener("click", function () {
       switchTab("setup");
     });
@@ -1409,9 +1344,15 @@
     ];
     tabEntries.forEach(function (entry, index) {
       entry.btn.addEventListener("keydown", function (event) {
-        if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        if (
+          event.key === "ArrowDown" ||
+          event.key === "ArrowRight" ||
+          event.key === "ArrowUp" ||
+          event.key === "ArrowLeft"
+        ) {
           event.preventDefault();
-          const delta = event.key === "ArrowRight" ? 1 : -1;
+          const delta =
+            event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
           const nextIndex = (index + delta + tabEntries.length) % tabEntries.length;
           const nextEntry = tabEntries[nextIndex];
           switchTab(nextEntry.name);
@@ -1420,7 +1361,17 @@
       });
     });
 
-    // Stats range buttons
+    // Bağlantı & QR
+    els.btnPickFolderMain.addEventListener("click", function () {
+      handlePickWatchFolder(true);
+    });
+    els.btnP2pRefresh.addEventListener("click", function () {
+      refreshP2pStatus(false);
+    });
+    els.btnCopyNodeId.addEventListener("click", handleCopyNodeId);
+    els.btnIssueP2pQr.addEventListener("click", handleIssueP2pQr);
+
+    // İstatistikler
     els.statsRangeButtons.forEach(function (btn) {
       btn.addEventListener("click", function () {
         const range = btn.getAttribute("data-stats-range");
@@ -1430,45 +1381,10 @@
       });
     });
 
-    // Step 1
-    els.btnQuickAddRoot.addEventListener("click", handleQuickAddRoot);
-    els.quickRootInput.addEventListener("keydown", function (event) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        handleQuickAddRoot();
-      }
+    // Ayarlar
+    els.btnPickFolderSettings.addEventListener("click", function () {
+      handlePickWatchFolder(false);
     });
-    els.btnQuickSave.addEventListener("click", function () {
-      const pending = els.quickRootInput.value.trim();
-      if (pending) {
-        handleQuickAddRoot();
-      }
-      const input = buildSaveInputFromForm({ watch_roots: state.quickRoots });
-      saveSettingsPayload(input, {
-        fromSettingsTab: false,
-        successMessage: "Proje klasörleri kaydedildi ve P2P durumu güncellendi.",
-      });
-    });
-    els.btnGotoSettingsRoots.addEventListener("click", function () {
-      switchTab("settings");
-      els.settingsRootsCard.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-
-    // Step 2: P2P
-    els.btnP2pRefresh.addEventListener("click", function () {
-      refreshP2pStatus(false);
-    });
-    els.btnCopyNodeId.addEventListener("click", handleCopyNodeId);
-    els.btnIssueP2pQr.addEventListener("click", handleIssueP2pQr);
-
-    // Settings
-    els.btnAddRootRow.addEventListener("click", function () {
-      const newRow = createRootEditorRow("");
-      els.settingsRootsList.appendChild(newRow);
-      const input = newRow.querySelector("input");
-      if (input) input.focus();
-    });
-
     els.btnAddDeepseekLedger.addEventListener("click", function () {
       handleAddDeepseekLedgerPath();
     });

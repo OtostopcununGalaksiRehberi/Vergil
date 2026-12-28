@@ -44,6 +44,7 @@ pub enum ConfigError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecurityConfig {
+    pub allow_remote_logs: bool,
     pub allow_remote_stop: bool,
     pub allow_remote_start: bool,
 }
@@ -51,6 +52,7 @@ pub struct SecurityConfig {
 impl Default for SecurityConfig {
     fn default() -> Self {
         Self {
+            allow_remote_logs: true,
             allow_remote_stop: true,
             allow_remote_start: false,
         }
@@ -467,9 +469,13 @@ pub fn parse_config_value(
         _ => None,
     };
 
-    // security section (allow_remote_stop defaults to true; allow_remote_start defaults to false)
+    // security section (allow_remote_logs & allow_remote_stop default to true; allow_remote_start defaults to false)
     let raw_security = get_optional_mapping(root, "security", "security")?.unwrap_or(&empty_map);
     let security_cfg = SecurityConfig {
+        allow_remote_logs: match mapping_get(raw_security, "allow_remote_logs") {
+            None => true,
+            Some(v) => require_bool(v, "security.allow_remote_logs")?,
+        },
         allow_remote_stop: match mapping_get(raw_security, "allow_remote_stop") {
             Some(v) => require_bool(v, "security.allow_remote_stop")?,
             None => legacy_allow_remote_stop.unwrap_or(true),
@@ -796,6 +802,7 @@ fn path_to_posix(path: &Path) -> String {
 
 #[derive(Serialize)]
 struct SerializableSecurity {
+    allow_remote_logs: bool,
     allow_remote_stop: bool,
     allow_remote_start: bool,
 }
@@ -870,6 +877,7 @@ pub fn config_to_yaml(cfg: &VergilConfig) -> Result<String, ConfigError> {
 
     let serializable = SerializableConfig {
         security: SerializableSecurity {
+            allow_remote_logs: cfg.security.allow_remote_logs,
             allow_remote_stop: cfg.security.allow_remote_stop,
             allow_remote_start: cfg.security.allow_remote_start,
         },
@@ -964,6 +972,7 @@ mod tests {
     #[test]
     fn defaults_load_from_empty_yaml() {
         let cfg = parse_config_str("", None).expect("empty YAML should load defaults");
+        assert!(cfg.security.allow_remote_logs);
         assert!(cfg.security.allow_remote_stop);
         assert!(!cfg.security.allow_remote_start);
         assert!(cfg.project_runners.is_empty());
@@ -1261,5 +1270,21 @@ deepseek:
         // 3. Invalid non-sequence type is rejected.
         let bad_yaml = "deepseek:\n  usage_ledger_paths: \"not-a-list\"\n";
         assert!(parse_config_str(bad_yaml, None).is_err());
+    }
+
+    #[test]
+    fn allow_remote_logs_defaults_true_for_legacy_and_round_trips() {
+        let legacy_yaml = "security:\n  allow_remote_stop: true\n  allow_remote_start: false\n";
+        let legacy_cfg = parse_config_str(legacy_yaml, None).expect("legacy yaml parses");
+        assert!(legacy_cfg.security.allow_remote_logs);
+
+        let disabled_yaml = "security:\n  allow_remote_logs: false\n";
+        let disabled_cfg = parse_config_str(disabled_yaml, None).expect("disabled yaml parses");
+        assert!(!disabled_cfg.security.allow_remote_logs);
+
+        let serialized = config_to_yaml(&disabled_cfg).expect("serialize");
+        assert!(serialized.contains("allow_remote_logs: false"));
+        let reparsed = parse_config_str(&serialized, None).expect("reparse");
+        assert!(!reparsed.security.allow_remote_logs);
     }
 }
