@@ -64,4 +64,32 @@ class ProjectSorterTest {
         )
         assertEquals("RunningPlain", autoActive?.slug)
     }
+
+    @Test
+    fun `sorts ACTIVE after QUOTA_WAIT and before BLOCKED and IDLE`() {
+        val list = listOf(
+            project("IdleProj", "IDLE", "2026-12-27T21:10:00+03:00"),
+            project("BlockedProj", "BLOCKED", "2026-12-27T21:15:00+03:00"),
+            project("ActiveProj", "ACTIVE", "2026-12-27T17:00:00+03:00"),
+            project("QuotaWaitProj", "QUOTA_WAIT", "2026-12-27T16:00:00+03:00"),
+            project("StoppingProj", "STOPPING", "2026-12-27T15:00:00+03:00"),
+            project("RunningProj", "RUNNING", "2026-12-27T14:00:00+03:00"),
+        )
+
+        val sorted = ProjectSorter.sort(list, starredSlugs = setOf("IdleProj", "BlockedProj"))
+        assertEquals(
+            listOf("RunningProj", "StoppingProj", "QuotaWaitProj", "ActiveProj", "BlockedProj", "IdleProj"),
+            sorted.map { it.slug },
+        )
+
+        val widgetSelected = ProjectSorter.selectWidgetProject(
+            projects = listOf(
+                project("IdleStar", "IDLE"),
+                project("ActivePlain", "ACTIVE"),
+            ),
+            preferredWidgetSlug = ProjectSorter.WIDGET_PROJECT_AUTO,
+            starredSlugs = setOf("IdleStar"),
+        )
+        assertEquals("ActivePlain", widgetSelected?.slug)
+    }
 }

@@ -1,5 +1,6 @@
 package io.github.osgalaksirehberi.vergil.ui.projects
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -384,17 +386,43 @@ private fun ProjectRowCard(
                 ) {
                     Text(
                         text = project.name,
+                        modifier = Modifier.weight(1f, fill = false),
                         style = MaterialTheme.typography.titleMedium,
                         color = VergilColors.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     ProjectStateBadge(state = project.state)
+                    project.detectedAgent?.takeIf { it.isNotBlank() }?.let { agent ->
+                        Surface(
+                            color = VergilColors.CardElevated,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, VergilColors.Border),
+                        ) {
+                            Text(
+                                text = agent,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = VergilColors.TextSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
 
+                val progress = project.progress
                 val metaParts = buildList {
-                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikâye $it") }
-                    if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
+                    val activeItem = project.activeStory?.takeIf { it.isNotBlank() }
+                        ?.let { "Hikâye $it" }
+                        ?: progress?.activeItem?.takeIf { it.isNotBlank() }
+                    activeItem?.let { add(it) }
+
+                    if (progress == null &&
+                        project.bmadDone != null &&
+                        project.bmadTotal != null &&
+                        project.bmadTotal > 0
+                    ) {
                         add("BMAD ${project.bmadDone}/${project.bmadTotal}")
                     }
                     project.branch?.takeIf { it.isNotBlank() }?.let { branch ->
@@ -410,6 +438,36 @@ private fun ProjectRowCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+
+                if (progress != null && progress.total > 0) {
+                    val ratio = (progress.done.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f)
+                    val progressLabel = progress.label.ifBlank { "${progress.done}/${progress.total}" }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = VergilColors.IceBlue,
+                            trackColor = VergilColors.Border,
+                            drawStopIndicator = {},
+                        )
+                        Text(
+                            text = progressLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = VergilColors.TextSecondary,
+                            maxLines = 1,
+                        )
+                    }
                 }
 
                 val ageText = project.lastActivityAt?.let { TimeFormatters.formatRelativeTr(it) }

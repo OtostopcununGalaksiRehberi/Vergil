@@ -56,6 +56,16 @@ data class QuotaBar(
 )
 
 @Serializable
+data class ProgressInfo(
+    val source: String,
+    val done: Int = 0,
+    val total: Int = 0,
+    val label: String = "",
+    @SerialName("active_item")
+    val activeItem: String? = null,
+)
+
+@Serializable
 data class ProjectSummary(
     val slug: String,
     val name: String,
@@ -70,6 +80,9 @@ data class ProjectSummary(
     val bmadDone: Int? = null,
     @SerialName("bmad_total")
     val bmadTotal: Int? = null,
+    val progress: ProgressInfo? = null,
+    @SerialName("detected_agent")
+    val detectedAgent: String? = null,
     @SerialName("last_activity_at")
     val lastActivityAt: String? = null,
 ) {
@@ -87,12 +100,53 @@ data class ProjectDetailResponse(
     val allowRemoteStop: Boolean = false,
     @SerialName("can_start")
     val canStart: Boolean = false,
+    @SerialName("can_soft_stop")
+    val canSoftStop: Boolean? = null,
+    @SerialName("can_cancel_soft_stop")
+    val canCancelSoftStop: Boolean? = null,
+    @SerialName("can_hard_stop")
+    val canHardStop: Boolean? = null,
+    val progress: ProgressInfo? = null,
+    @SerialName("detected_agent")
+    val detectedAgent: String? = null,
     val runner: RunnerInfo? = null,
     val bmad: BmadInfo? = null,
     @SerialName("live_events")
     val liveEvents: List<LiveEvent> = emptyList(),
     val git: GitInfo? = null,
-)
+) {
+    private val hasServerStopCapabilities: Boolean
+        get() = canSoftStop != null || canCancelSoftStop != null || canHardStop != null
+
+    val effectiveCanSoftStop: Boolean
+        get() = if (hasServerStopCapabilities) {
+            canSoftStop == true
+        } else {
+            tier.equals("ralph", ignoreCase = true) &&
+                allowRemoteStop &&
+                (state.equals(ProjectState.RUNNING, ignoreCase = true) ||
+                    state.equals(ProjectState.QUOTA_WAIT, ignoreCase = true))
+        }
+
+    val effectiveCanCancelSoftStop: Boolean
+        get() = if (hasServerStopCapabilities) {
+            canCancelSoftStop == true
+        } else {
+            tier.equals("ralph", ignoreCase = true) &&
+                allowRemoteStop &&
+                state.equals(ProjectState.STOPPING, ignoreCase = true) &&
+                runner?.stopMdRemote == true
+        }
+
+    val effectiveCanHardStop: Boolean
+        get() = if (hasServerStopCapabilities) {
+            canHardStop == true
+        } else {
+            tier.equals("ralph", ignoreCase = true) &&
+                allowRemoteStop &&
+                runner?.pidAlive == true
+        }
+}
 
 @Serializable
 data class RunnerInfo(
@@ -229,10 +283,11 @@ object ProjectState {
     const val RUNNING = "RUNNING"
     const val STOPPING = "STOPPING"
     const val QUOTA_WAIT = "QUOTA_WAIT"
+    const val ACTIVE = "ACTIVE"
     const val BLOCKED = "BLOCKED"
     const val IDLE = "IDLE"
 
-    private val ACTIVE_STATES = setOf(RUNNING, STOPPING, QUOTA_WAIT)
+    private val ACTIVE_STATES = setOf(RUNNING, STOPPING, QUOTA_WAIT, ACTIVE)
 
     fun isActive(state: String): Boolean = state.uppercase() in ACTIVE_STATES
 
@@ -240,15 +295,17 @@ object ProjectState {
         RUNNING -> 0
         STOPPING -> 1
         QUOTA_WAIT -> 2
-        BLOCKED -> 3
-        IDLE -> 4
-        else -> 5
+        ACTIVE -> 3
+        BLOCKED -> 4
+        IDLE -> 5
+        else -> 6
     }
 
     fun labelTr(state: String): String = when (state.uppercase()) {
         RUNNING -> "ÇALIŞIYOR"
         STOPPING -> "DURDURULUYOR"
         QUOTA_WAIT -> "KOTA BEKLİYOR"
+        ACTIVE -> "AKTİF"
         BLOCKED -> "ENGELLENDİ"
         IDLE -> "BOŞTA"
         else -> state.uppercase()

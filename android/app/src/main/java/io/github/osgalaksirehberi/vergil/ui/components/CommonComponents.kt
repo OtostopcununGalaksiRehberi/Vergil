@@ -301,6 +301,7 @@ fun stateAccentColor(state: String): Color = when (state.uppercase()) {
     ProjectState.RUNNING -> VergilColors.Emerald
     ProjectState.STOPPING -> VergilColors.Amber
     ProjectState.QUOTA_WAIT -> VergilColors.Amber
+    ProjectState.ACTIVE -> VergilColors.IceBlue
     ProjectState.BLOCKED -> VergilColors.Crimson
     else -> VergilColors.TextSecondary
 }
@@ -309,6 +310,7 @@ fun stateBackgroundColor(state: String): Color = when (state.uppercase()) {
     ProjectState.RUNNING -> VergilColors.EmeraldMuted
     ProjectState.STOPPING -> VergilColors.AmberMuted
     ProjectState.QUOTA_WAIT -> VergilColors.AmberMuted
+    ProjectState.ACTIVE -> VergilColors.IceBlueMuted
     ProjectState.BLOCKED -> VergilColors.CrimsonMuted
     else -> VergilColors.CardElevated
 }

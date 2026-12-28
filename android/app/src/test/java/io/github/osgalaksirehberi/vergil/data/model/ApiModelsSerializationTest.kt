@@ -64,8 +64,8 @@ class ApiModelsSerializationTest {
               ],
               "projects": [
                 {
-                  "slug": "UCB",
-                  "name": "UCB",
+                  "slug": "demo-app",
+                  "name": "demo-app",
                   "tier": "ralph",
                   "state": "RUNNING",
                   "branch": "feat/epic-2",
@@ -99,21 +99,21 @@ class ApiModelsSerializationTest {
         assertEquals("Cache Hit %74 • 636K token", deepseek.subtext)
 
         assertEquals(1, overview.projects.size)
-        val ucb = overview.projects[0]
-        assertEquals("UCB", ucb.slug)
-        assertEquals("ralph", ucb.tier)
-        assertEquals("RUNNING", ucb.state)
-        assertTrue(ucb.isActiveState)
-        assertEquals(4, ucb.bmadDone)
-        assertEquals(16, ucb.bmadTotal)
+        val demoApp = overview.projects[0]
+        assertEquals("demo-app", demoApp.slug)
+        assertEquals("ralph", demoApp.tier)
+        assertEquals("RUNNING", demoApp.state)
+        assertTrue(demoApp.isActiveState)
+        assertEquals(4, demoApp.bmadDone)
+        assertEquals(16, demoApp.bmadTotal)
     }
 
     @Test
     fun `parses project detail sample from api-v1 contract`() {
         val raw = """
             {
-              "slug": "UCB",
-              "name": "UCB",
+              "slug": "demo-app",
+              "name": "demo-app",
               "tier": "ralph",
               "state": "RUNNING",
               "allow_remote_stop": true,
@@ -151,7 +151,7 @@ class ApiModelsSerializationTest {
         """.trimIndent()
 
         val detail = json.decodeFromString<ProjectDetailResponse>(raw)
-        assertEquals("UCB", detail.slug)
+        assertEquals("demo-app", detail.slug)
         assertTrue(detail.allowRemoteStop)
         assertFalse(detail.canStart)
         assertEquals(14820, detail.runner?.pid)
@@ -197,8 +197,8 @@ class ApiModelsSerializationTest {
     fun `parses can_start true and start response payload`() {
         val detailRaw = """
             {
-              "slug": "UCB",
-              "name": "UCB",
+              "slug": "demo-app",
+              "name": "demo-app",
               "tier": "ralph",
               "state": "IDLE",
               "allow_remote_stop": true,
@@ -213,21 +213,21 @@ class ApiModelsSerializationTest {
         assertTrue(detail.canStart)
 
         val startRaw = """
-            {"ok": true, "slug": "UCB", "pid": 15240, "log_path": ".verify/ralph/vergil-runner.log"}
+            {"ok": true, "slug": "demo-app", "pid": 15240, "log_path": ".verify/ralph/vergil-runner.log"}
         """.trimIndent()
         val startResp = json.decodeFromString<StartResponse>(startRaw)
         assertTrue(startResp.ok)
-        assertEquals("UCB", startResp.slug)
+        assertEquals("demo-app", startResp.slug)
         assertEquals(15240, startResp.pid)
         assertEquals(".verify/ralph/vergil-runner.log", startResp.logPath)
     }
 
     @Test
     fun `serializes stop request and parses stop response`() {
-        val req = StopRequest(mode = StopMode.FORCE, confirmSlug = "UCB")
+        val req = StopRequest(mode = StopMode.FORCE, confirmSlug = "demo-app")
         val encoded = json.encodeToString(req)
         assertTrue(encoded.contains("\"mode\":\"force\""))
-        assertTrue(encoded.contains("\"confirm_slug\":\"UCB\""))
+        assertTrue(encoded.contains("\"confirm_slug\":\"demo-app\""))
 
         val respRaw = """
             {"ok": true, "mode": "graceful", "new_state": "STOPPING", "detail": "STOP.md created"}
@@ -286,5 +286,191 @@ class ApiModelsSerializationTest {
         val err = json.decodeFromString<ApiErrorResponse>(raw)
         assertEquals("rate_limited", err.error)
         assertEquals(900, err.retryAfterSec)
+    }
+
+    @Test
+    fun `parses overview and detail with universal progress, detected_agent, and capability flags`() {
+        val overviewRaw = """
+            {
+              "generated_at": "2026-12-27T21:10:00+03:00",
+              "quotas": [],
+              "projects": [
+                {
+                  "slug": "agent-repo",
+                  "name": "Agent Repo",
+                  "tier": "git",
+                  "state": "ACTIVE",
+                  "branch": "main",
+                  "dirty_count": 2,
+                  "active_story": null,
+                  "bmad_done": null,
+                  "bmad_total": null,
+                  "progress": {
+                    "source": "markdown",
+                    "done": 5,
+                    "total": 8,
+                    "label": "Checklist 5/8",
+                    "active_item": "Implement auth flow"
+                  },
+                  "detected_agent": "claude",
+                  "last_activity_at": "2026-12-27T21:09:48+03:00"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val overview = json.decodeFromString<OverviewResponse>(overviewRaw)
+        assertEquals(1, overview.projects.size)
+        val project = overview.projects[0]
+        assertEquals("ACTIVE", project.state)
+        assertTrue(project.isActiveState)
+        assertEquals("claude", project.detectedAgent)
+        assertEquals("markdown", project.progress?.source)
+        assertEquals(5, project.progress?.done)
+        assertEquals(8, project.progress?.total)
+        assertEquals("Checklist 5/8", project.progress?.label)
+        assertEquals("Implement auth flow", project.progress?.activeItem)
+
+        val detailRaw = """
+            {
+              "slug": "agent-repo",
+              "name": "Agent Repo",
+              "tier": "git",
+              "state": "ACTIVE",
+              "allow_remote_stop": true,
+              "can_start": false,
+              "can_soft_stop": false,
+              "can_cancel_soft_stop": false,
+              "can_hard_stop": true,
+              "progress": {
+                "source": "state_json",
+                "done": 3,
+                "total": 6,
+                "label": "3/6",
+                "active_item": "Story 2.2"
+              },
+              "detected_agent": "opencode",
+              "runner": null,
+              "bmad": null,
+              "live_events": [],
+              "git": null
+            }
+        """.trimIndent()
+
+        val detail = json.decodeFromString<ProjectDetailResponse>(detailRaw)
+        assertEquals("opencode", detail.detectedAgent)
+        assertEquals("state_json", detail.progress?.source)
+        assertEquals(3, detail.progress?.done)
+        assertEquals(6, detail.progress?.total)
+        assertEquals("Story 2.2", detail.progress?.activeItem)
+        assertEquals(false, detail.canSoftStop)
+        assertEquals(false, detail.canCancelSoftStop)
+        assertEquals(true, detail.canHardStop)
+        assertFalse(detail.effectiveCanSoftStop)
+        assertFalse(detail.effectiveCanCancelSoftStop)
+        assertTrue(detail.effectiveCanHardStop)
+
+        // When any single server capability flag is present, server flags strictly override v1.0 fallback
+        val partialFlagRaw = """
+            {
+              "slug": "demo-app",
+              "name": "demo-app",
+              "tier": "ralph",
+              "state": "RUNNING",
+              "allow_remote_stop": true,
+              "can_soft_stop": false,
+              "runner": { "pid": 4242, "pid_alive": true, "stop_md_remote": false }
+            }
+        """.trimIndent()
+        val partialDetail = json.decodeFromString<ProjectDetailResponse>(partialFlagRaw)
+        assertFalse(partialDetail.effectiveCanSoftStop)
+        assertFalse(partialDetail.effectiveCanCancelSoftStop)
+        assertFalse(partialDetail.effectiveCanHardStop)
+    }
+
+    @Test
+    fun `falls back to v1_0 stop capability rules when new capability fields are absent`() {
+        val runningV1Raw = """
+            {
+              "slug": "demo-app",
+              "name": "demo-app",
+              "tier": "ralph",
+              "state": "RUNNING",
+              "allow_remote_stop": true,
+              "runner": {
+                "pid": 14820,
+                "pid_alive": true,
+                "stop_md_exists": false,
+                "stop_md_remote": false
+              }
+            }
+        """.trimIndent()
+        val runningV1 = json.decodeFromString<ProjectDetailResponse>(runningV1Raw)
+        assertNull(runningV1.progress)
+        assertNull(runningV1.detectedAgent)
+        assertNull(runningV1.canSoftStop)
+        assertNull(runningV1.canCancelSoftStop)
+        assertNull(runningV1.canHardStop)
+        assertTrue(runningV1.effectiveCanSoftStop)
+        assertFalse(runningV1.effectiveCanCancelSoftStop)
+        assertTrue(runningV1.effectiveCanHardStop)
+
+        val stoppingRemoteV1Raw = """
+            {
+              "slug": "demo-app",
+              "name": "demo-app",
+              "tier": "ralph",
+              "state": "STOPPING",
+              "allow_remote_stop": true,
+              "runner": {
+                "pid": 14820,
+                "pid_alive": true,
+                "stop_md_exists": true,
+                "stop_md_remote": true
+              }
+            }
+        """.trimIndent()
+        val stoppingRemoteV1 = json.decodeFromString<ProjectDetailResponse>(stoppingRemoteV1Raw)
+        assertFalse(stoppingRemoteV1.effectiveCanSoftStop)
+        assertTrue(stoppingRemoteV1.effectiveCanCancelSoftStop)
+        assertTrue(stoppingRemoteV1.effectiveCanHardStop)
+
+        val gitV1Raw = """
+            {
+              "slug": "plain-repo",
+              "name": "plain-repo",
+              "tier": "git",
+              "state": "RUNNING",
+              "allow_remote_stop": true,
+              "runner": {
+                "pid": 999,
+                "pid_alive": true
+              }
+            }
+        """.trimIndent()
+        val gitV1 = json.decodeFromString<ProjectDetailResponse>(gitV1Raw)
+        assertFalse(gitV1.effectiveCanSoftStop)
+        assertFalse(gitV1.effectiveCanCancelSoftStop)
+        assertFalse(gitV1.effectiveCanHardStop)
+    }
+
+    @Test
+    fun `recognizes ACTIVE state as active with Turkish label and sort priority`() {
+        assertTrue(ProjectState.isActive(ProjectState.ACTIVE))
+        assertTrue(ProjectState.isActive("active"))
+        assertEquals("AKTİF", ProjectState.labelTr(ProjectState.ACTIVE))
+        assertEquals("AKTİF", ProjectState.labelTr("active"))
+        assertTrue(
+            ProjectState.sortPriority(ProjectState.QUOTA_WAIT) <
+                ProjectState.sortPriority(ProjectState.ACTIVE),
+        )
+        assertTrue(
+            ProjectState.sortPriority(ProjectState.ACTIVE) <
+                ProjectState.sortPriority(ProjectState.BLOCKED),
+        )
+        assertTrue(
+            ProjectState.sortPriority(ProjectState.BLOCKED) <
+                ProjectState.sortPriority(ProjectState.IDLE),
+        )
     }
 }

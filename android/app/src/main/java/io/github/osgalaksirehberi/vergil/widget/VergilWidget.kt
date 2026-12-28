@@ -240,9 +240,21 @@ private fun VergilWidgetContent(
                 !snapshot.isConfigured -> "Ayarlar'dan QR ile eşleştirin"
                 project == null -> "Veri bekleniyor..."
                 else -> buildList {
-                    project.activeStory?.takeIf { it.isNotBlank() }?.let { add("Hikâye $it") }
-                    if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
+                    val activeItem = project.activeStory?.takeIf { it.isNotBlank() }
+                        ?.let { "Hikâye $it" }
+                        ?: project.progress?.activeItem?.takeIf { it.isNotBlank() }
+                    activeItem?.let { add(it) }
+
+                    val progress = project.progress
+                    if (progress != null) {
+                        if (progress.total > 0) {
+                            add(progress.label.ifBlank { "${progress.done}/${progress.total}" })
+                        }
+                    } else if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
                         add("${project.bmadDone}/${project.bmadTotal}")
+                    }
+                    if (isEmpty() && !project.detectedAgent.isNullOrBlank()) {
+                        add(project.detectedAgent)
                     }
                     if (isEmpty() && !project.branch.isNullOrBlank()) {
                         add(project.branch)
@@ -318,6 +330,7 @@ private fun widgetStateColor(state: String): Color = when (state.uppercase()) {
     ProjectState.RUNNING -> Color(0xFF22C55E)
     ProjectState.STOPPING -> Color(0xFFF59E0B)
     ProjectState.QUOTA_WAIT -> Color(0xFFF59E0B)
+    ProjectState.ACTIVE -> Color(0xFF60A5FA)
     ProjectState.BLOCKED -> Color(0xFFEF4444)
     else -> Color(0xFF94A3B8)
 }
@@ -326,6 +339,7 @@ private fun widgetStateBgColor(state: String): Color = when (state.uppercase()) 
     ProjectState.RUNNING -> Color(0xFF123023)
     ProjectState.STOPPING -> Color(0xFF332611)
     ProjectState.QUOTA_WAIT -> Color(0xFF332611)
+    ProjectState.ACTIVE -> Color(0xFF1E3A5F)
     ProjectState.BLOCKED -> Color(0xFF35171C)
     else -> Color(0xFF1E2A3A)
 }

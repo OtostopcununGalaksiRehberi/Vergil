@@ -1,159 +1,153 @@
+<div align="center">
+
 # Vergil
 
-**Vergil**, yerel bilgisayarınızda çalışan AI ajanlarını, Git projelerinizi, model kotalarınızı ve kullanım istatistiklerinizi Android telefonunuzdan güvenli biçimde izlemenizi ve gerektiğinde uzaktan durdurmanızı sağlayan hafif bir PC sunucusu (`vergil.exe`) ve Android uygulamasından (`vergil.apk`) oluşur.
+**Zero-friction passive monitor and remote controller for local AI coding agents, built with pure Tauri 2 + Rust and native Android Jetpack Compose.**
 
-- **Canlı Proje Takibi:** Git dalı/değişiklikleri, BMAD sprint ilerlemesi ve Ralph çalıştırıcı olay akışı.
-- **Güvenli Kill-Switch:** Zarif durdurma (`graceful`), iptal ve zorla durdurma (`force`) seçenekleri.
-- **Kota & İstatistikler:** Antigravity kota çubukları, DeepSeek bakiyesi ve yerel oturum kullanım istatistikleri (`7 Gün`, `30 Gün`, `Tüm Zamanlar`).
-- **4x2 Ana Ekran Widget'ı:** Telefon ana ekranından tek bakışta durum ve kota özeti.
+**English** | [Türkçe](README.tr.md)
 
----
+[![GitHub Release](https://img.shields.io/github/v/release/osgalaksirehberi/Vergil?style=flat-square)](https://github.com/osgalaksirehberi/Vergil/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Desktop: Tauri 2 + Rust](https://img.shields.io/badge/Desktop-Tauri%202%20%2B%20Rust-orange?style=flat-square)](#desktop-desktopsrc-tauri)
+[![Android: Kotlin + Compose](https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-3DDC84?style=flat-square)](#android-android)
+[![Security: Tailscale Serve / Stealth 404](https://img.shields.io/badge/Security-Tailscale%20Serve%20%2F%20Stealth%20404-2ea44f?style=flat-square)](SECURITY.md)
 
-## Hızlı Kurulum (GitHub Releases — Kod Derleme Yok)
-
-Kod klonlamanıza, Python kurmanıza veya APK derlemenize gerek yoktur.
-
-### 1. Windows PC Kurulumu (`vergil.exe`)
-
-1. Bu deponun [**Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirin ve kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
-2. **`vergil.exe`** dosyasına çift tıklayın. Kurulum sihirbazı tüm adımları otomatik olarak yönlendirir:
-   - **Tailscale Kurulumu:** Bilgisayarda Tailscale yoksa onayınızla `winget` üzerinden otomatik kurar (veya indirme sayfasını tarayıcıda açar).
-   - **Tailscale Girişi:** Oturum açık değilse tarayıcıda giriş ekranını açar ve bağlantı kurulana kadar bekler.
-   - **Tailscale Funnel Onayı:** `tailscale funnel --bg 8787` komutunu çalıştırır; onay bağlantısı gerekirse tarayıcıda açar. Sayfada **Enable** butonuna tıklayıp konsolda `Enter` tuşuna basmanız yeterlidir.
-   - **Yapılandırma & Güvenlik:** HTTPS adresinizi otomatik alır, 256-bit Bearer token üretir ve `~/.vergil/config.yaml` dosyasını kaydeder.
-   - **Otomatik Başlangıç:** İsterseniz Windows açılışında siyah konsol penceresi açmadan arka planda çalışacak zamanlanmış görevi kurar ve sunucuyu hemen başlatır.
-   - **Tarayıcıda QR Kod:** Eşleştirme QR kodunu hem konsolda gösterir hem de tarayıcınızda yerel, dış ağ isteği yapmayan bir HTML sayfası olarak açar.
-3. Kurulumdan sonra `vergil.exe` dosyasına tekrar çift tıkladığınızda doğrudan yönetim menüsü açılır (QR gösterme, sunucuyu çalıştırma, başlangıç servisini yenileme veya kurulumu sıfırlama).
-
-### 2. Android Kurulumu (`vergil.apk`)
-
-1. [**Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından **`vergil.apk`** dosyasını telefonunuza indirip kurun.
-2. Vergil uygulamasını açın → **Ayarlar → QR Tara** seçeneğine dokunun.
-3. Bilgisayar tarayıcınızda açılan QR kodunu okutun — bağlantı adresi ve güvenlik anahtarı otomatik olarak kaydedilir.
+</div>
 
 ---
 
-## Windows SmartScreen Notu
+## Architecture
 
-`vergil.exe`, açık kaynaklı ve ücretli kod imzalama sertifikası bulunmayan bir çalıştırılabilir dosyadır. İlk çalıştırmada Windows Defender SmartScreen **"Windows kişisel bilgisayarınızı korudu"** uyarısı gösterebilir:
+```mermaid
+flowchart LR
+    A["Local Projects / CLI Agents / DeepSeek & Antigravity"] --> B["Vergil Desktop (Tauri 2 + Rust, 127.0.0.1:8787)"]
+    B --> C["Tailscale Serve (Private) / Hardened Funnel"]
+    C --> D["Android App + 4x2 Widget"]
+```
 
-1. Uyarı penceresinde **Ek bilgi** bağlantısına tıklayın.
-2. **Yine de çalıştır** butonunu seçin.
+## Key Features
 
-İsterseniz indirdiğiniz dosyanın bütünlüğünü Release sayfasındaki `SHA256SUMS.txt` dosyasıyla PowerShell üzerinden doğrulayabilirsiniz:
+| Area | Capabilities |
+| :--- | :--- |
+| **Pure Rust + Tauri 2 Desktop** | Single-binary desktop app (`vergil.exe`) with zero Python/Node runtime dependencies, system tray background mode, single-instance lock, optional startup on login, and a built-in local **Stats** tab. |
+| **3-Layer Passive Detection** | Automatically tracks project activity in priority order: (1) `.vergil/state.json` & Ralph runner metadata, (2) live CLI agent process matching (`agy`, `claude`, `codex`, `aider`, `opencode`, `goose`, `gemini`) while excluding IDEs, and (3) bounded 300s file modification activity (`ACTIVE`). |
+| **Universal Progress & Safe Control** | Unified progress detection (`sprint-status.yaml` BMAD → `.vergil/state.json` → `TASKS.md` / `TODO.md` / `PLAN.md`) paired with capability-driven remote **Start** (strict `project_runners` whitelist), **Graceful Stop** / **Cancel**, and double-confirmed **Force Stop**. |
+| **Quotas & Usage Telemetry** | Antigravity quota bars & local session statistics (`7d`, `30d`, `all`), plus DeepSeek API balance tracking with configurable `usage_ledger_paths` discovery. |
+| **Native Android Client & Widget** | Jetpack Compose app (`vergil.apk`) with 1-scan SVG QR pairing and a 4x2 Glance home screen widget for at-a-glance project states and quotas. |
+
+---
+
+## 5-Layer Security Design
+
+Vergil is designed **private-first** and **fail-closed** (full details in [SECURITY.md](SECURITY.md)):
+
+1. **Private-First Tailscale Access:** Defaults to **Tailscale Serve** (private tailnet only — never exposed to the public internet). **Hardened Tailscale Funnel** is available as an explicit opt-in alternative when you cannot run Tailscale on the phone.
+2. **Secret URL Path Prefix (`/v/<32-hex>`):** Automatically generated via OS CSPRNG on first save; every `/api/v1/*` route is nested beneath it and rotated alongside the Bearer token on regeneration.
+3. **Stealth `404` Mode (`server.stealth_mode: true`):** Unauthorized requests, locked-out clients, and invalid paths return an empty `404 Not Found` body with hardening headers (`nosniff`, `DENY`, `no-referrer`, `no-store`, `noindex, nofollow`) and zero public OpenAPI/Swagger routes.
+4. **Safe Port Range & Ownership Guard:** Only non-privileged ports (`1024–49151`) are accepted. Tailscale Serve/Funnel commands strictly verify that Vergil actively owns the target port and automatically migrate or disable stale rules on port changes.
+5. **Constant-Time Auth, Anti-Spoofing & Bounds:** Every endpoint (including `/api/v1/health`) requires a 256-bit Bearer token checked via `subtle` constant-time comparison, rightmost loopback-only `X-Forwarded-For` client IP extraction, a bounded per-IP failure lockout rate limiter, and a `16 KiB` request body cap.
+
+---
+
+## Quick Start (Prebuilt Releases)
+
+No source checkout, runtime installation, or compilation is required.
+
+### 1. Windows Desktop (`vergil.exe`)
+
+1. Download the latest **`vergil.exe`** from [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest) and place it in a permanent folder (e.g. `C:\Tools\Vergil\`).
+2. Launch **`vergil.exe`**. On first run, the dark-themed setup window opens automatically:
+   - **Step 1 (`Setup & QR`):** Add your watched project folders and click **Quick Save** (automatically generates a 256-bit Bearer token and `/v/<32-hex>` secret path prefix).
+   - **Step 2 (`Tailscale & Access Mode`):** Check Tailscale status and choose an access mode:
+     - **Private Tailnet (`tailscale serve`) — Recommended Default:** Accessible only from your own Tailscale devices over HTTPS.
+     - **Hardened Funnel (`tailscale funnel`) — Optional Alternative:** Public HTTPS behind the secret path prefix, Bearer token, rate limiter, and Stealth `404`.
+   - **Step 3 (`Phone Pairing QR Code`):** Scan the inline SVG QR code from the Android app (URL format: `https://your-pc.tailXXXX.ts.net/v/<32-hex>`).
+3. Closing the window minimizes Vergil to the **system tray** while keeping the local server running. Use the **Settings** tab for autostart and the top bar to open `~/.vergil/server.log`.
+
+#### Windows SmartScreen Note
+
+`vergil.exe` is an open-source binary without a paid code-signing certificate. On first launch, Windows Defender SmartScreen may display *"Windows protected your PC"*:
+
+1. Click **More info**.
+2. Click **Run anyway**.
+
+Verify download integrity against `SHA256SUMS.txt` from the release page:
 
 ```powershell
 Get-FileHash .\vergil.exe -Algorithm SHA256
 ```
 
+### 2. Android App (`vergil.apk`) & 4x2 Widget
+
+1. Install **`vergil.apk`** from [**GitHub Releases**](https://github.com/osgalaksirehberi/Vergil/releases/latest).
+2. If using **Private Tailnet (`tailscale serve`)**, ensure the Tailscale app is connected to the same tailnet on your phone (not needed for Hardened Funnel).
+3. Open Vergil → **Settings → Scan QR** (or **Pair with QR** on first launch) and scan the desktop QR code.
+4. Long-press your home screen → **Widgets → Vergil (4x2)** to add the live dashboard widget.
+
+#### Android Battery Optimization Note
+
+For reliable background widget updates, exempt Vergil from aggressive battery restrictions:
+
+- **HyperOS / MIUI (Xiaomi, Redmi, POCO):** *Settings → Apps → Manage apps → Vergil* → **Battery saver → No restrictions**, and enable **Autostart**.
+- **Stock Android / Samsung / Pixel:** *App info → Battery* → **Unrestricted**.
+
 ---
 
-## 4x2 Ana Ekran Widget'ı & Pil Ayarı
+## Optional Safe Remote Start (`project_runners`)
 
-Vergil uygulamasını kurduktan sonra ana ekranınıza boş bir alana uzun basıp **Widget'lar → Vergil (4x2)** bileşenini ekleyebilirsiniz.
-
-Arka plan yenilemelerinin kesintisiz çalışması için telefonunuzda pil kısıtlamasını kaldırmanız önerilir:
-
-- **HyperOS / MIUI (Xiaomi, Redmi, POCO):**
-  1. *Ayarlar → Uygulamalar → Uygulamaları yönet → Vergil*
-  2. **Pil tasarrufu** → **Kısıtlama yok** olarak seçin.
-  3. **Arka planda otomatik başlatma** seçeneğini etkinleştirin.
-- **Diğer Android Cihazlar (Samsung, Pixel vb.):**
-  1. *Uygulama Bilgileri → Pil* → **Kısıtlanmamış** seçeneğini seçin.
-
----
-
-## İsteğe Bağlı Güvenli Uzaktan Başlatma (`project_runners`)
-
-Telefondan bir projeyi uzaktan başlatma özelliği güvenlik gereği **varsayılan olarak kapalıdır** (`security.allow_remote_start: false`).
-
-Yalnızca kendi belirlediğiniz projelerde bu özelliği açmak isterseniz `~/.vergil/config.yaml` (veya geliştirici modunda `./config.yaml`) dosyanıza aşağıdaki gibi yalnızca beyaz listeye alınmış argüman dizileri ekleyin (`shell=False`, ham kabuk komutu kabul edilmez):
+Remote project launching is **disabled by default** (`security.allow_remote_start: false`). To allow launching specific projects from your phone, add strictly whitelisted argv arrays (executed directly with `shell=False` — raw shell strings are rejected) to `~/.vergil/config.yaml`:
 
 ```yaml
 security:
   allow_remote_start: true
 
 project_runners:
-  my-project:
+  demo-app:
     command: ["powershell", "-NoProfile", "-File", "./scripts/run.ps1"]
     cwd: null
 ```
 
-`cwd: null` bırakıldığında komut ilgili proje klasöründe çalışır.
+When `cwd` is `null`, the command runs inside the project's root directory. See [`config.example.yaml`](config.example.yaml) for all configuration options, including `deepseek.usage_ledger_paths`.
 
 ---
 
-## Geliştirici / Kaynak Koddan Kurulum
+## Build from Source
 
-### Sunucu (`server/`)
+### Desktop (`desktop/src-tauri/`)
 
-Gereksinimler: **Python 3.11+**
-
-```powershell
-cd server
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e ".[dev,build]"
-```
-
-Temel CLI komutları:
+Requirements: **Rust (stable)**, **Cargo**, Tauri 2 system prerequisites, and **Node.js** (for UI syntax validation).
 
 ```powershell
-# Rehberli kurulum (Tailscale + Funnel + config + servis + tarayıcıda QR)
-vergil setup
+# UI syntax check
+node --check desktop/ui/app.js
 
-# Manuel / gelişmiş kurulum
-vergil init
-
-# Sunucuyu çalıştır
-vergil run
-
-# Eşleştirme QR kodunu terminalde ve tarayıcıda göster
-vergil qr --browser
-
-# Yerel sunucu sağlık kontrolü
-vergil status
-
-# Windows başlangıç servisini kur / kaldır
-vergil service install
-vergil service uninstall
+# Rust tests, Clippy lints, and release binary
+cd desktop/src-tauri
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build --release
 ```
 
-Testleri çalıştırma ve yerel `vergil.exe` derleme:
+Output binary: `desktop/src-tauri/target/release/vergil.exe`.
 
-```powershell
-cd server
-pytest -v
-pyinstaller --clean --noconfirm vergil.spec
-.\dist\vergil.exe --help
-```
-
-> **Yapılandırma Önceliği:** `--config` verilmediğinde Vergil önce çalışma dizinindeki `./config.yaml` dosyasına bakar; yoksa `~/.vergil/config.yaml` dosyasını kullanır.
+> **Configuration Resolution Order:** Explicit path → `VERGIL_CONFIG` env var → `./config.yaml` (if present in working directory) → `~/.vergil/config.yaml`.
 
 ### Android (`android/`)
 
-Gereksinimler: **JDK 17** ve Android SDK (`compileSdk = 35`).
+Requirements: **JDK 17** and **Android SDK** (`compileSdk = 35`).
 
 ```powershell
 cd android
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest --no-daemon
 ```
 
-Release APK imzalaması için ortam değişkenleri (opsiyonel; tanımlıysa `release` buildType otomatik imzalanır):
-
-- `VERGIL_KEYSTORE_PATH`
-- `VERGIL_KEYSTORE_PASSWORD`
-- `VERGIL_KEY_ALIAS`
-- `VERGIL_KEY_PASSWORD`
-
-GitHub Actions üzerinde otomatik imzalı release oluşturmak için depo **Secrets** alanına `VERGIL_KEYSTORE_BASE64`, `VERGIL_KEYSTORE_PASSWORD`, `VERGIL_KEY_ALIAS` ve `VERGIL_KEY_PASSWORD` değerlerini ekleyip `v*` etiketi (`git tag v1.0.0 && git push --tags`) göndermeniz yeterlidir.
+Optional release signing environment variables: `VERGIL_KEYSTORE_PATH`, `VERGIL_KEYSTORE_PASSWORD`, `VERGIL_KEY_ALIAS`, `VERGIL_KEY_PASSWORD`.
 
 ---
 
-## Güvenlik Tasarımı
+## Documentation & Community
 
-- Tüm `/api/v1/*` uç noktaları 256-bit Bearer token gerektirir; varsayılan/boş token ile sunucu fail-closed çalışır.
-- Public `/docs`, `/redoc` ve `/openapi.json` uç noktaları kapalıdır.
-- IP bazlı başarısız kimlik doğrulama hız sınırlaması (rate-limit / lockout) aktiftir.
-- Uzaktan başlatma varsayılan olarak kapalıdır ve yalnızca açıkça tanımlanan `project_runners` komut listelerine izin verir.
-- Gerçek `config.yaml` ve imza anahtarları (`*.jks`, `*.keystore`) `.gitignore` kapsamındadır ve asla depoya gönderilmez.
+- **API Contract:** [docs/api-v1.md](docs/api-v1.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **License:** [MIT License](LICENSE)

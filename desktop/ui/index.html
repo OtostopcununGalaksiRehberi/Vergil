@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vergil — Masaüstü Kontrol Merkezi</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
+              <path
+                d="M4.5 5.5L12 19.5L19.5 5.5"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle cx="12" cy="6" r="2" fill="currentColor" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Vergil</h1>
+            <span id="server-status-badge" class="badge badge-muted">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span id="server-status-text">Yükleniyor…</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" id="btn-open-log" class="btn btn-ghost btn-sm">
+            Log Dosyasını Aç
+          </button>
+          <button type="button" id="btn-refresh-all" class="btn btn-secondary btn-sm">
+            Yenile
+          </button>
+        </div>
+      </header>
+
+      <div id="server-error-banner" class="alert alert-error hidden" role="alert">
+        <strong class="alert-title">Sunucu Hatası:</strong>
+        <span id="server-error-text" class="alert-body"></span>
+      </div>
+
+      <div id="toast-banner" class="alert hidden" role="status" aria-live="polite">
+        <span id="toast-text" class="alert-body"></span>
+        <button
+          type="button"
+          id="btn-toast-close"
+          class="btn-icon"
+          aria-label="Bildirimi kapat"
+        >
+          ×
+        </button>
+      </div>
+
+      <nav class="tab-bar" role="tablist" aria-label="Vergil Bölümleri">
+        <button
+          type="button"
+          id="tab-btn-setup"
+          class="tab-btn is-active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-setup"
+          data-tab="setup"
+        >
+          Kurulum &amp; QR
+        </button>
+        <button
+          type="button"
+          id="tab-btn-stats"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-stats"
+          data-tab="stats"
+        >
+          İstatistikler
+        </button>
+        <button
+          type="button"
+          id="tab-btn-settings"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-settings"
+          data-tab="settings"
+        >
+          Ayarlar
+        </button>
+      </nav>
+
+      <main class="main-content">
+        <!-- SEKME 1: KURULUM & QR -->
+        <section
+          id="panel-setup"
+          class="tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-setup"
+        >
+          <div id="setup-flow" class="setup-flow">
+            <!-- ADIM 1: İZLENEN PROJE KLASÖRLERİ & HIZLI KAYIT -->
+            <article class="card step-card" id="step-folders-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <span class="step-pill">Adım 1</span>
+                  <div>
+                    <h2>İzlenen Proje Klasörleri &amp; Hızlı Kayıt</h2>
+                    <p class="card-subtitle">
+                      Vergil'in Git, BMAD ve Ralph durumlarını tarayacağı ana proje dizinlerini belirleyin.
+                    </p>
+                  </div>
+                </div>
+                <span id="step1-status-badge" class="badge badge-amber">Kontrol ediliyor</span>
+              </div>
+
+              <div class="card-body">
+                <div id="quick-roots-empty" class="notice notice-amber hidden">
+                  Henüz izlenen proje klasörü eklenmemiş. Aşağıdan en az bir klasör yolu ekleyip kaydedin veya tüm ayarları düzenleyin.
+                </div>
+
+                <ul id="quick-roots-list" class="folder-chip-list" aria-label="İzlenen klasörler"></ul>
+
+                <div class="inline-add-row">
+                  <input
+                    type="text"
+                    id="quick-root-input"
+                    class="input"
+                    placeholder="Örn: C:\Users\adiniz\Projects"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <button type="button" id="btn-quick-add-root" class="btn btn-secondary">
+                    Ekle
+                  </button>
+                </div>
+
+                <div class="card-actions">
+                  <button type="button" id="btn-quick-save" class="btn btn-primary">
+                    Hızlı Kaydet
+                  </button>
+                  <button type="button" id="btn-goto-settings-roots" class="btn btn-ghost">
+                    Ayarlar Sekmesinde Düzenle
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            <!-- ADIM 2: TAILSCALE & ERİŞİM MODU -->
+            <article class="card step-card" id="step-tailscale-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <span class="step-pill">Adım 2</span>
+                  <div>
+                    <h2>Tailscale &amp; Erişim Modu</h2>
+                    <p class="card-subtitle">
+                      Telefonunuzun Vergil sunucusuna güvenli HTTPS ile bağlanması için Özel Ağ (Serve) veya Funnel erişimini yönetin.
+                    </p>
+                  </div>
+                </div>
+                <div class="header-right">
+                  <span id="ts-summary-badge" class="badge badge-muted">Kontrol ediliyor…</span>
+                  <button type="button" id="btn-ts-refresh" class="btn btn-ghost btn-sm">
+                    Durumu Yenile
+                  </button>
+                </div>
+              </div>
+
+              <div class="card-body">
+                <div class="kv-grid">
+                  <div class="kv-item">
+                    <span class="kv-label">Kurulum</span>
+                    <span id="ts-installed" class="kv-value">—</span>
+                  </div>
+                  <div class="kv-item">
+                    <span class="kv-label">Oturum Durumu</span>
+                    <span id="ts-logged-in" class="kv-value">—</span>
+                  </div>
+                  <div class="kv-item">
+                    <span class="kv-label">MagicDNS / Aktif URL</span>
+                    <span id="ts-dns-url" class="kv-value mono">—</span>
+                  </div>
+                  <div class="kv-item">
+                    <span class="kv-label">Aktif Erişim Modu</span>
+                    <span id="ts-exposure-status" class="kv-value">—</span>
+                  </div>
+                </div>
+
+                <div id="ts-mode-banner" class="exposure-mode-banner mode-off">
+                  <div class="exposure-mode-head">
+                    <span id="ts-mode-badge" class="badge badge-muted">Kapalı</span>
+                    <span id="ts-target-port-pill" class="port-target-pill mono hidden"></span>
+                  </div>
+                  <p id="ts-mode-desc" class="exposure-mode-desc">
+                    Tailscale erişim durumu kontrol ediliyor…
+                  </p>
+                </div>
+
+                <p id="ts-detail-text" class="detail-line hidden"></p>
+
+                <div id="ts-funnel-confirm-box" class="funnel-confirm hidden" role="alert">
+                  <p class="funnel-confirm-warning">
+                    Dikkat: Tailscale Funnel sunucunuzu genel internete açar. Erişim gizli yol öneki, Bearer token ve Stealth 404 ile korunur; ancak yalnızca kendi Tailscale cihazlarınızdan bağlanacaksanız Özel Ağ (Serve) modu önerilir. Funnel başlatılsın mı?
+                  </p>
+                  <div class="funnel-confirm-actions">
+                    <button type="button" id="btn-ts-funnel-confirm" class="btn btn-amber btn-sm">
+                      Evet, Funnel'ı Başlat
+                    </button>
+                    <button type="button" id="btn-ts-funnel-cancel" class="btn btn-ghost btn-sm">
+                      Vazgeç
+                    </button>
+                  </div>
+                </div>
+
+                <div id="ts-funnel-apply-box" class="notice notice-info hidden">
+                  <div class="notice-stack">
+                    <span id="ts-funnel-apply-text"></span>
+                    <button type="button" id="btn-apply-funnel-url" class="btn btn-primary btn-sm">
+                      URL'yi Kaydet &amp; QR Yenile
+                    </button>
+                  </div>
+                </div>
+
+                <div class="card-actions">
+                  <button type="button" id="btn-ts-download" class="btn btn-primary hidden">
+                    Tailscale İndir
+                  </button>
+                  <button type="button" id="btn-ts-serve" class="btn btn-primary hidden">
+                    Özel Ağ Başlat (Önerilen)
+                  </button>
+                  <button type="button" id="btn-ts-funnel" class="btn btn-amber hidden">
+                    Funnel Başlat (İnternete Aç)
+                  </button>
+                  <button type="button" id="btn-ts-disable" class="btn btn-danger-outline hidden" disabled>
+                    Erişimi Kapat
+                  </button>
+                  <button type="button" id="btn-ts-approve" class="btn btn-amber hidden">
+                    Tarayıcıda Onayla
+                  </button>
+                </div>
+              </div>
+            </article>
+
+            <!-- ADIM 3: TELEFON EŞLEŞTİRME QR KODU -->
+            <article class="card step-card" id="step-qr-card">
+              <div class="card-header">
+                <div class="card-title-group">
+                  <span class="step-pill">Adım 3</span>
+                  <div>
+                    <h2>Telefon Eşleştirme QR Kodu</h2>
+                    <p class="card-subtitle">
+                      Vergil Android uygulamasından tarayarak sunucu adresi ve erişim anahtarını tek seferde aktarın.
+                    </p>
+                  </div>
+                </div>
+                <span id="qr-status-badge" class="badge badge-muted">Kontrol ediliyor</span>
+              </div>
+
+              <div class="card-body">
+                <div id="qr-ready-view" class="qr-layout hidden">
+                  <div class="qr-frame" aria-label="Eşleştirme QR Kodu">
+                    <div id="qr-svg-host" class="qr-svg-host"></div>
+                  </div>
+
+                  <div class="qr-details">
+                    <p class="qr-hint">
+                      Telefonunuzda Vergil uygulamasını açın ve <strong>QR ile Eşleştir</strong> adımında bu kodu okutun.
+                    </p>
+
+                    <div class="copy-field">
+                      <span class="copy-label">Eşleştirme Sunucu URL'si</span>
+                      <div class="copy-row">
+                        <code id="qr-public-url" class="copy-value">—</code>
+                        <button type="button" id="btn-copy-url" class="btn btn-secondary btn-sm">
+                          URL Kopyala
+                        </button>
+                      </div>
+                      <span class="field-hint">
+                        Gizli yol öneki (<code>/v/...</code>) dahil tam eşleştirme adresidir; kopyalama ve QR bu adresi kullanır.
+                      </span>
+                    </div>
+
+                    <div class="copy-field">
+                      <span class="copy-label">Erişim Token'ı (Gizli)</span>
+                      <div class="copy-row">
+                        <code id="qr-token-preview" class="copy-value">—</code>
+                        <button type="button" id="btn-copy-token" class="btn btn-secondary btn-sm">
+                          Token'ı Kopyala
+                        </button>
+                      </div>
+                      <span class="field-hint">
+                        Güvenlik için tam token ekranda gösterilmez; kopyaladığınızda doğrudan panoya aktarılır.
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="qr-not-ready-view" class="notice notice-amber hidden">
+                  <div class="notice-stack">
+                    <div>
+                      <strong>QR Kodu Henüz Hazır Değil</strong>
+                      <p id="qr-not-ready-reason" class="notice-subtext"></p>
+                    </div>
+                    <button type="button" id="btn-qr-goto-settings" class="btn btn-secondary btn-sm">
+                      Ayarlara Git
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- SEKME 2: İSTATİSTİKLER -->
+        <section
+          id="panel-stats"
+          class="tab-panel hidden"
+          role="tabpanel"
+          aria-labelledby="tab-btn-stats"
+        >
+          <div class="stats-view">
+            <div class="stats-toolbar">
+              <div class="range-group" role="group" aria-label="Zaman Aralığı">
+                <button
+                  type="button"
+                  id="btn-stats-range-7d"
+                  class="range-btn"
+                  data-stats-range="7d"
+                  aria-pressed="false"
+                >
+                  7 Gün
+                </button>
+                <button
+                  type="button"
+                  id="btn-stats-range-30d"
+                  class="range-btn"
+                  data-stats-range="30d"
+                  aria-pressed="false"
+                >
+                  30 Gün
+                </button>
+                <button
+                  type="button"
+                  id="btn-stats-range-all"
+                  class="range-btn is-active"
+                  data-stats-range="all"
+                  aria-pressed="true"
+                >
+                  Tüm Zamanlar
+                </button>
+              </div>
+
+              <div class="stats-toolbar-status">
+                <span id="stats-status-badge" class="badge badge-muted">
+                  <span class="badge-dot" aria-hidden="true"></span>
+                  <span id="stats-status-text">Hazır</span>
+                </span>
+              </div>
+            </div>
+
+            <div id="stats-error-banner" class="alert alert-error stats-alert hidden" role="alert">
+              <strong class="alert-title">İstatistik Hatası:</strong>
+              <span id="stats-error-text" class="alert-body"></span>
+            </div>
+
+            <div id="stats-empty-card" class="card stats-empty-card hidden">
+              <div class="card-body">
+                <p id="stats-empty-text" class="stats-empty-text">İstatistik verisi bulunamadı.</p>
+              </div>
+            </div>
+
+            <div id="stats-cards-grid" class="stats-cards-grid"></div>
+
+            <footer id="stats-footer" class="stats-footer hidden">
+              <p id="stats-note-text" class="stats-note hidden"></p>
+              <div id="stats-updated-row" class="stats-updated-row hidden">
+                <span class="stats-updated-label">Son güncelleme:</span>
+                <time id="stats-generated-at" class="stats-updated-value mono"></time>
+              </div>
+            </footer>
+          </div>
+        </section>
+
+        <!-- SEKME 3: AYARLAR -->
+        <section
+          id="panel-settings"
+          class="tab-panel hidden"
+          role="tabpanel"
+          aria-labelledby="tab-btn-settings"
+        >
+          <form id="settings-form" class="settings-form" novalidate>
+            <!-- SUNUCU & AĞ -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Sunucu &amp; Ağ</h2>
+                  <p class="card-subtitle">Yerel API dinleme adresi, genel Tailscale adresi ve sistem başlangıcı.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="form-grid-2">
+                  <label class="field">
+                    <span class="field-label">Sunucu Adresi (Host)</span>
+                    <input
+                      type="text"
+                      id="cfg-host"
+                      class="input mono"
+                      placeholder="127.0.0.1"
+                      autocomplete="off"
+                      spellcheck="false"
+                      required
+                    />
+                  </label>
+
+                  <label class="field">
+                    <span class="field-label">Port (1024–49151)</span>
+                    <input
+                      type="number"
+                      id="cfg-port"
+                      class="input mono"
+                      min="1024"
+                      max="49151"
+                      step="1"
+                      placeholder="8787"
+                      required
+                    />
+                    <span class="field-hint">
+                      Güvenli port aralığı: 1024–49151 (ayrıcalıklı ve geçici portlar engellenir).
+                    </span>
+                  </label>
+                </div>
+
+                <label class="field">
+                  <span class="field-label">Genel URL (Tailscale Serve / Funnel)</span>
+                  <input
+                    type="url"
+                    id="cfg-public-url"
+                    class="input mono"
+                    placeholder="https://your-pc.tailXXXX.ts.net"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                  <span class="field-hint">
+                    QR eşleştirme için <code>https://</code> ile başlayan taban adresi girin; gizli yol öneki (<code>/v/...</code>) otomatik eklenir.
+                  </span>
+                </label>
+
+                <label class="toggle-row">
+                  <span class="toggle-copy">
+                    <span class="toggle-title">Başlangıçta Çalıştır</span>
+                    <span class="toggle-desc">Bilgisayar açıldığında Vergil sistem tepsisinde otomatik başlar.</span>
+                  </span>
+                  <span class="switch">
+                    <input type="checkbox" id="cfg-autostart" />
+                    <span class="switch-slider" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+            </article>
+
+            <!-- İZLENEN KLASÖRLER -->
+            <article class="card" id="settings-roots-card">
+              <div class="card-header">
+                <div>
+                  <h2>İzlenen Klasörler</h2>
+                  <p class="card-subtitle">Her satır bir kök klasör yoludur. Boş satırlar kayıt sırasında otomatik temizlenir.</p>
+                </div>
+                <button type="button" id="btn-add-root-row" class="btn btn-secondary btn-sm">
+                  + Klasör Ekle
+                </button>
+              </div>
+              <div class="card-body">
+                <div id="settings-roots-list" class="roots-editor-list"></div>
+                <span class="field-hint">
+                  İpucu: Birden fazla klasörü aynı anda yapıştırabilirsiniz; her satır ayrı klasör olarak eklenir.
+                </span>
+              </div>
+            </article>
+
+            <!-- GÜVENLİK & UZAKTAN KONTROL -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Güvenlik &amp; Uzaktan Kontrol</h2>
+                  <p class="card-subtitle">Mobil uygulamadan çalıştırma izinleri ve erişim token yönetimi.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="toggle-list">
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Gizli Mod (Stealth 404)</span>
+                      <span class="toggle-desc">Yetkisiz istekler, hatalı token'lar ve yanlış yollar boş 404 dönerek sunucuyu botlardan gizler.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-stealth-mode" checked />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Uzaktan Durdurmaya İzin Ver</span>
+                      <span class="toggle-desc">Telefon uygulamasından aktif proje süreçlerini durdurma yetkisi.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-allow-remote-stop" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-row">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Uzaktan Başlatmaya İzin Ver</span>
+                      <span class="toggle-desc">Telefon uygulamasından tanımlı proje görevlerini başlatma yetkisi.</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="cfg-allow-remote-start" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                  <span class="field-hint">
+                    Projelerde Başlat butonunun görünmesi için <code>~/.vergil/config.yaml</code> içinde ilgili proje için <code>project_runners</code> komutu tanımlanmalıdır.
+                  </span>
+                </div>
+
+                <div class="token-box">
+                  <div class="token-meta">
+                    <span class="field-label">Mevcut Erişim Token'ı</span>
+                    <code id="settings-token-preview" class="copy-value">—</code>
+                  </div>
+
+                  <div class="token-actions">
+                    <button type="button" id="btn-settings-copy-token" class="btn btn-secondary btn-sm">
+                      Token'ı Kopyala
+                    </button>
+                    <button type="button" id="btn-regen-start" class="btn btn-danger-outline btn-sm">
+                      Token'ı Yenile
+                    </button>
+                  </div>
+
+                  <span class="field-hint">
+                    Token yenilendiğinde hem Bearer erişim anahtarı hem de gizli URL yol öneki (<code>/v/...</code>) birlikte yenilenir; telefondan QR kodunu tekrar okutmanız gerekir.
+                  </span>
+
+                  <div id="regen-confirm-box" class="regen-confirm hidden" role="alert">
+                    <p class="regen-warning">
+                      Emin misiniz? Hem Bearer token hem de gizli URL yol öneki (/v/...) birlikte yenilenecek; mevcut telefon bağlantısı kesilecek ve yeni QR kodunu tekrar okutmanız gerekecektir.
+                    </p>
+                    <div class="regen-confirm-actions">
+                      <button type="button" id="btn-regen-confirm" class="btn btn-danger btn-sm">
+                        Evet, Token ve Yolu Yenile
+                      </button>
+                      <button type="button" id="btn-regen-cancel" class="btn btn-ghost btn-sm">
+                        Vazgeç
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- MODÜLLER -->
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h2>Modüller</h2>
+                  <p class="card-subtitle">API yanıtlarında ve mobil uygulamada etkin olacak veri kaynaklarını seçin.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="modules-grid">
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Git</span>
+                      <span class="toggle-desc">Dal, değişiklik ve commit özeti</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-git" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">BMAD</span>
+                      <span class="toggle-desc">Sprint ve hikâye ilerlemesi</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-bmad" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Ralph</span>
+                      <span class="toggle-desc">Otonom görev döngüsü takibi</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-ralph" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">AGY Kullanımı</span>
+                      <span class="toggle-desc">Antigravity kota ve kullanım</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-agy-usage" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">DeepSeek Bakiyesi</span>
+                      <span class="toggle-desc">API bakiye ve günlük tüketim</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-deepseek-balance" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+
+                  <label class="toggle-card">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Antigravity İstatistikleri</span>
+                      <span class="toggle-desc">Oturum ve aktivite metrikleri</span>
+                    </span>
+                    <span class="switch">
+                      <input type="checkbox" id="mod-antigravity-stats" />
+                      <span class="switch-slider" aria-hidden="true"></span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </article>
+
+            <!-- DEEPSEEK -->
+            <article class="card" id="settings-deepseek-card">
+              <div class="card-header">
+                <div>
+                  <h2>DeepSeek</h2>
+                  <p class="card-subtitle">API anahtarı ortam değişkeni, USD bazlı bakiye eşikleri ve ek token kayıt yolları.</p>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="form-grid-3">
+                  <label class="field">
+                    <span class="field-label">API Anahtarı Ortam Değişkeni</span>
+                    <input
+                      type="text"
+                      id="cfg-deepseek-env"
+                      class="input mono"
+                      placeholder="DEEPSEEK_API_KEY"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+
+                  <label class="field">
+                    <span class="field-label">Uyarı Eşiği (USD)</span>
+                    <input
+                      type="number"
+                      id="cfg-warn-balance"
+                      class="input mono"
+                      min="0"
+                      step="0.01"
+                      placeholder="1.50"
+                      required
+                    />
+                  </label>
+
+                  <label class="field">
+                    <span class="field-label">Kritik Eşik (USD)</span>
+                    <input
+                      type="number"
+                      id="cfg-danger-balance"
+                      class="input mono"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.50"
+                      required
+                    />
+                  </label>
+                </div>
+
+                <div class="settings-subsection">
+                  <div class="subsection-header">
+                    <h3 class="subsection-title">Ek DeepSeek Token Kayıt Yolları (Dosya veya Klasör)</h3>
+                    <p class="field-hint">
+                      Varsayılan <code>~/.vergil/usage-ledger.jsonl</code> dosyasına ek olarak tekil <code>.jsonl</code> dosyaları veya 3 seviye derinliğe kadar DeepSeek <code>.jsonl</code> kayıtları içeren klasörler eklenebilir.
+                    </p>
+                  </div>
+
+                  <p id="deepseek-ledger-empty" class="ledger-paths-empty hidden">
+                    Henüz ek kayıt yolu eklenmemiş.
+                  </p>
+
+                  <ul
+                    id="deepseek-ledger-list"
+                    class="folder-chip-list"
+                    aria-label="Ek DeepSeek token kayıt yolları"
+                  ></ul>
+
+                  <div class="inline-add-row">
+                    <input
+                      type="text"
+                      id="cfg-deepseek-ledger-input"
+                      class="input mono"
+                      placeholder="Örn: C:\path\to\logs veya ~/.tool/ledger.jsonl"
+                      autocomplete="off"
+                      spellcheck="false"
+                      aria-label="Yeni DeepSeek token kayıt yolu"
+                    />
+                    <button
+                      type="button"
+                      id="btn-add-deepseek-ledger"
+                      class="btn btn-secondary"
+                    >
+                      Ekle
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- KAYDET ÇUBUĞU -->
+            <div class="save-bar">
+              <div id="settings-feedback" class="save-feedback hidden" role="status"></div>
+              <div class="save-bar-actions">
+                <button type="button" id="btn-reset-settings" class="btn btn-ghost">
+                  Değişiklikleri Geri Al
+                </button>
+                <button type="submit" id="btn-save-settings" class="btn btn-primary">
+                  Ayarları Kaydet
+                </button>
+              </div>
+            </div>
+
+            <footer class="config-footer">
+              <span class="config-footer-label">Yapılandırma Dosyası:</span>
+              <code id="config-path-value" class="config-path-value">—</code>
+            </footer>
+          </form>
+        </section>
+      </main>
+    </div>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>

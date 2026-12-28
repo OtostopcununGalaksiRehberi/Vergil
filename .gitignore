@@ -7,18 +7,6 @@ config.yaml
 *.jks
 *.keystore
 
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-dist/
-build/
-server/dist/
-server/build/
-*.egg-info/
-
 # Android / Gradle
 android/.gradle/
 android/.idea/
@@ -29,6 +17,10 @@ android/**/build/
 *.apk
 *.aab
 *.iml
+
+# Rust / Tauri
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
 
 # OS & Vergil yerel verileri
 .DS_Store
