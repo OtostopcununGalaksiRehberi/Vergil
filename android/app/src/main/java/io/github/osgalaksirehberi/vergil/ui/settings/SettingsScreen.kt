@@ -2,6 +2,7 @@ package io.github.osgalaksirehberi.vergil.ui.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,15 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,10 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -48,13 +47,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -73,7 +69,7 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var showToken by remember { mutableStateOf(false) }
+    var showDisconnectDialog by remember { mutableStateOf(false) }
 
     fun launchQrScanner() {
         val options = GmsBarcodeScannerOptions.Builder()
@@ -127,134 +123,210 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Primary QR Pairing Card
-            item(key = "qr_pairing") {
-                ObsidianCard(borderColor = VergilColors.IceBlue.copy(alpha = 0.4f)) {
-                    SectionHeader(title = "Hızlı Eşleştirme")
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "PC terminalinde `vergil init` veya `vergil qr` komutuyla oluşturulan QR kodu okutun. Kamera izni gerekmez.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VergilColors.TextSecondary,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = { launchQrScanner() },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VergilColors.IceBlue,
-                            contentColor = Color(0xFF061322),
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.QrCodeScanner,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+            // 1. P2P Pairing & Connection Status
+            item(key = "p2p_pairing") {
+                ObsidianCard(
+                    borderColor = if (state.isPaired) {
+                        VergilColors.Border
+                    } else {
+                        VergilColors.Amber.copy(alpha = 0.45f)
+                    },
+                ) {
+                    SectionHeader(title = "P2P EŞLEŞTİRME & BAĞLANTI DURUMU")
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (!state.isPaired) {
                         Text(
-                            text = "QR ile Eşleştir",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = "Vergil Masaüstü uygulamasında ürettiğiniz 2 dakikalık P2P QR kodunu okutun. Hesap veya VPN gerekmez.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VergilColors.TextSecondary,
                         )
-                    }
-                }
-            }
-
-            // 2. Manual Server URL & Token Card
-            item(key = "manual_connection") {
-                ObsidianCard {
-                    SectionHeader(title = "Sunucu Bağlantısı")
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = state.serverUrl,
-                        onValueChange = { viewModel.onServerUrlChange(it) },
-                        label = { Text("Sunucu URL") },
-                        placeholder = { Text("https://pc.tailnet.ts.net") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        colors = vergilTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = state.authToken,
-                        onValueChange = { viewModel.onAuthTokenChange(it) },
-                        label = { Text("Erişim Tokenı") },
-                        placeholder = { Text("64 karakterlik Bearer token") },
-                        singleLine = true,
-                        visualTransformation = if (showToken) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showToken = !showToken }) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = { launchQrScanner() },
+                            enabled = !state.isTesting,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VergilColors.Amber,
+                                contentColor = VergilColors.Background,
+                                disabledContainerColor = VergilColors.AmberMuted,
+                                disabledContentColor = VergilColors.TextMuted,
+                            ),
+                        ) {
+                            if (state.isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = VergilColors.Background,
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
                                 Icon(
-                                    imageVector = if (showToken) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showToken) "Gizle" else "Göster",
-                                    tint = VergilColors.TextSecondary,
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
-                        },
-                        colors = vergilTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "QR ile Eşleştir",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    } else {
+                        val dotColor = if (state.isConnectionHealthy == false) {
+                            VergilColors.Crimson
+                        } else {
+                            VergilColors.Emerald
+                        }
+                        val statusTitle = if (state.isConnectionHealthy == false) {
+                            "Bağlantı Sorunu"
+                        } else {
+                            "Eşli P2P Düğümü"
+                        }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor),
+                            )
+                            Text(
+                                text = statusTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = VergilColors.TextPrimary,
+                            )
+                        }
 
-                    OutlinedButton(
-                        onClick = { viewModel.saveAndTestCurrent() },
-                        enabled = !state.isTesting,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, VergilColors.IceBlue.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = VergilColors.IceBlue,
-                        ),
-                    ) {
-                        if (state.isTesting) {
-                            CircularProgressIndicator(
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = VergilColors.Border)
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        P2pMetaRow(
+                            label = "Node ID",
+                            value = state.shortNodeId,
+                            mono = true,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        P2pMetaRow(
+                            label = "Röle",
+                            value = state.relaySummary,
+                            mono = state.relayUrl.isNotBlank(),
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        OutlinedButton(
+                            onClick = { viewModel.testCurrentConnection() },
+                            enabled = !state.isTesting,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, VergilColors.Amber),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = VergilColors.Amber,
+                                disabledContentColor = VergilColors.TextMuted,
+                            ),
+                        ) {
+                            if (state.isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = VergilColors.Amber,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = "Bağlantıyı Test Et",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = { launchQrScanner() },
+                            enabled = !state.isTesting,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, VergilColors.Border),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = VergilColors.TextPrimary,
+                                disabledContentColor = VergilColors.TextMuted,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = null,
                                 modifier = Modifier.size(16.dp),
-                                color = VergilColors.IceBlue,
-                                strokeWidth = 2.dp,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Yeni QR ile Değiştir",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
                         }
-                        Text(
-                            text = "Bağlantıyı Test Et",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = { showDisconnectDialog = true },
+                            enabled = !state.isTesting,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, VergilColors.Crimson.copy(alpha = 0.55f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = VergilColors.Crimson,
+                                disabledContentColor = VergilColors.TextMuted,
+                            ),
+                        ) {
+                            Text(
+                                text = "Eşleştirmeyi Kaldır",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
 
                     state.statusMessage?.let { msg ->
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         val accent = if (state.statusIsError) VergilColors.Crimson else VergilColors.Emerald
                         Surface(
                             color = if (state.statusIsError) VergilColors.CrimsonMuted else VergilColors.EmeraldMuted,
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
                         ) {
-                            Text(
-                                text = msg,
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent,
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent),
+                                )
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VergilColors.TextPrimary,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 3. Detail Refresh Interval Selector (5s / 10s / 15s)
+            // 2. Detail Refresh Interval Selector (5 sn / 10 sn / 15 sn)
             item(key = "detail_interval") {
                 ObsidianCard {
-                    SectionHeader(title = "Detay Yenileme Aralığı")
+                    SectionHeader(title = "DETAY YENİLEME ARALIĞI")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Proje Detayı ekranı açıkken verilerin ne sıklıkla güncelleneceğini seçin.",
@@ -274,18 +346,23 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
-                                        if (selected) VergilColors.IceBlueMuted else VergilColors.CardElevated,
+                                        if (selected) VergilColors.AmberMuted else VergilColors.CardElevated,
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) VergilColors.Amber else VergilColors.Border,
+                                        shape = RoundedCornerShape(10.dp),
                                     )
                                     .clickable { viewModel.selectDetailInterval(seconds) }
                                     .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "${seconds}s",
+                                    text = "$seconds sn",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontFamily = FontFamily.Monospace,
                                     ),
-                                    color = if (selected) VergilColors.IceBlue else VergilColors.TextSecondary,
+                                    color = if (selected) VergilColors.Amber else VergilColors.TextSecondary,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 )
                             }
@@ -294,10 +371,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Widget Project Selector
+            // 3. Widget Project Selector
             item(key = "widget_project") {
                 ObsidianCard {
-                    SectionHeader(title = "Widget Projesi (4x2)")
+                    SectionHeader(title = "WİDGET PROJESİ SEÇİMİ")
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Ana ekran widget'ında hangi projenin gösterileceğini seçin. Otomatik modda aktif veya yıldızlı proje seçilir.",
@@ -308,7 +385,7 @@ fun SettingsScreen(
 
                     state.widgetProjectOptions.forEachIndexed { index, option ->
                         if (index > 0) {
-                            HorizontalDivider(color = VergilColors.BorderSubtle)
+                            HorizontalDivider(color = VergilColors.Border)
                         }
                         val isSelected = option.slug == state.widgetProjectSlug
                         Row(
@@ -334,7 +411,7 @@ fun SettingsScreen(
                                 Text(
                                     text = option.label,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isSelected) VergilColors.IceBlue else VergilColors.TextPrimary,
+                                    color = if (isSelected) VergilColors.Amber else VergilColors.TextPrimary,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             }
@@ -342,7 +419,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Check,
                                     contentDescription = "Seçili",
-                                    tint = VergilColors.IceBlue,
+                                    tint = VergilColors.Amber,
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
@@ -356,17 +433,66 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showDisconnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectDialog = false },
+            containerColor = VergilColors.Card,
+            titleContentColor = VergilColors.TextPrimary,
+            textContentColor = VergilColors.TextSecondary,
+            title = { Text("Eşleştirmeyi Kaldır") },
+            text = {
+                Text("Bu cihazdaki kayıtlı P2P düğüm bağlantısı silinecek. Yeniden bağlanmak için Vergil Masaüstü uygulamasından yeni bir QR kod okutmanız gerekir.")
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        showDisconnectDialog = false
+                        viewModel.disconnectP2p()
+                    },
+                    border = BorderStroke(1.dp, VergilColors.Crimson),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = VergilColors.Crimson,
+                    ),
+                ) {
+                    Text("Kaldır")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisconnectDialog = false }) {
+                    Text("Vazgeç", color = VergilColors.TextSecondary)
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun vergilTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = VergilColors.IceBlue,
-    unfocusedBorderColor = VergilColors.Border,
-    focusedTextColor = VergilColors.TextPrimary,
-    unfocusedTextColor = VergilColors.TextPrimary,
-    focusedLabelColor = VergilColors.IceBlue,
-    unfocusedLabelColor = VergilColors.TextSecondary,
-    cursorColor = VergilColors.IceBlue,
-    focusedPlaceholderColor = VergilColors.TextMuted,
-    unfocusedPlaceholderColor = VergilColors.TextMuted,
-)
+private fun P2pMetaRow(
+    label: String,
+    value: String,
+    mono: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = VergilColors.TextMuted,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = if (mono) FontFamily.Monospace else FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = VergilColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}

@@ -5,8 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import io.github.osgalaksirehberi.vergil.data.model.QrP2pPairingPayload
-import io.github.osgalaksirehberi.vergil.data.model.QrParseResult
 import io.github.osgalaksirehberi.vergil.data.model.QrPairingParser
+import io.github.osgalaksirehberi.vergil.data.model.QrParseResult
 import io.github.osgalaksirehberi.vergil.data.repository.VergilRepository
 import io.github.osgalaksirehberi.vergil.util.ProjectSorter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.net.URI
 
 data class WidgetProjectOption(
     val slug: String,
@@ -23,15 +24,42 @@ data class WidgetProjectOption(
 )
 
 data class SettingsUiState(
-    val serverUrl: String = "",
-    val authToken: String = "",
+    val isPaired: Boolean = false,
+    val nodeId: String = "",
+    val relayUrl: String = "",
+    val directAddrsCount: Int = 0,
     val detailIntervalSec: Int = 5,
     val widgetProjectSlug: String = ProjectSorter.WIDGET_PROJECT_AUTO,
     val widgetProjectOptions: List<WidgetProjectOption> = emptyList(),
     val isTesting: Boolean = false,
+    val isConnectionHealthy: Boolean? = null,
     val statusMessage: String? = null,
     val statusIsError: Boolean = false,
-)
+) {
+    val shortNodeId: String
+        get() = formatShortNodeId(nodeId)
+
+    val relaySummary: String
+        get() = formatRelaySummary(relayUrl, directAddrsCount)
+}
+
+internal fun formatShortNodeId(nodeId: String): String {
+    val clean = nodeId.trim()
+    if (clean.length <= 20) return clean
+    return "${clean.take(10)}…${clean.takeLast(8)}"
+}
+
+internal fun formatRelaySummary(relayUrl: String, directAddrsCount: Int): String {
+    val cleanRelay = relayUrl.trim()
+    if (cleanRelay.isNotEmpty()) {
+        val host = runCatching { URI(cleanRelay).host }.getOrNull()?.takeIf { it.isNotBlank() }
+        return host ?: cleanRelay
+    }
+    if (directAddrsCount > 0) {
+        return "Doğrudan LAN ($directAddrsCount adres)"
+    }
+    return "Otomatik röle"
+}
 
 class SettingsViewModel(
     private val repository: VergilRepository,
@@ -39,8 +67,6 @@ class SettingsViewModel(
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
-
-    private var initializedFields = false
 
     init {
         viewModelScope.launch {
@@ -80,26 +106,23 @@ class SettingsViewModel(
                 }
 
                 _uiState.update { state ->
-                    val shouldFill = !initializedFields
-                    if (shouldFill) initializedFields = true
                     state.copy(
-                        serverUrl = if (shouldFill) settings.serverUrl else state.serverUrl,
-                        authToken = if (shouldFill) settings.authToken else state.authToken,
+                        isPaired = settings.isConfigured,
+                        nodeId = settings.p2pNodeId,
+                        relayUrl = settings.p2pRelayUrl,
+                        directAddrsCount = settings.p2pDirectAddrs.size,
                         detailIntervalSec = settings.detailIntervalSec,
                         widgetProjectSlug = settings.widgetProjectSlug,
                         widgetProjectOptions = options,
+                        isConnectionHealthy = if (settings.isConfigured) {
+                            state.isConnectionHealthy
+                        } else {
+                            null
+                        },
                     )
                 }
             }
         }
-    }
-
-    fun onServerUrlChange(value: String) {
-        _uiState.update { it.copy(serverUrl = value, statusMessage = null) }
-    }
-
-    fun onAuthTokenChange(value: String) {
-        _uiState.update { it.copy(authToken = value, statusMessage = null) }
     }
 
     fun onQrScanned(rawValue: String) {
@@ -107,24 +130,11 @@ class SettingsViewModel(
             is QrParseResult.P2pSuccess -> {
                 _uiState.update {
                     it.copy(
-                        statusMessage = "P2P QR okundu, cihaz eşleştiriliyor...",
+                        statusMessage = "P2P QR okundu, cihaz eşleştiriliyor…",
                         statusIsError = false,
                     )
                 }
                 pairWithP2pQr(parsed.payload)
-            }
-            is QrParseResult.Success -> {
-                val url = parsed.payload.url
-                val token = parsed.payload.token
-                _uiState.update {
-                    it.copy(
-                        serverUrl = url,
-                        authToken = token,
-                        statusMessage = "QR okundu, bağlantı test ediliyor...",
-                        statusIsError = false,
-                    )
-                }
-                saveAndTestConnection(url, token)
             }
             is QrParseResult.Error -> {
                 _uiState.update {
@@ -146,30 +156,60 @@ class SettingsViewModel(
         }
     }
 
-    fun saveAndTestCurrent() {
-        val current = _uiState.value
-        val normalizedUrl = QrPairingParser.normalizeAndValidateHttpsUrl(current.serverUrl)
-        if (normalizedUrl == null) {
+    fun testCurrentConnection() {
+        viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    statusMessage = "Sunucu URL'si geçerli bir https:// adresi olmalıdır.",
-                    statusIsError = true,
+                    isTesting = true,
+                    statusMessage = null,
+                    statusIsError = false,
                 )
             }
-            return
+            val result = repository.testCurrentConnection()
+            if (result.ok) {
+                try {
+                    repository.fetchOverview(updateWidget = true)
+                } catch (_: Exception) {
+                    // Non-fatal: overview refresh will catch up on next poll
+                }
+                val remoteStopInfo = if (result.health?.allowRemoteStop == true) {
+                    " • Uzak durdurma açık"
+                } else {
+                    ""
+                }
+                _uiState.update {
+                    it.copy(
+                        isTesting = false,
+                        isConnectionHealthy = true,
+                        statusMessage = "P2P bağlantısı başarılı (${result.latencyMs} ms)$remoteStopInfo",
+                        statusIsError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isTesting = false,
+                        isConnectionHealthy = false,
+                        statusMessage = result.errorMessage ?: "P2P bağlantısı başarısız.",
+                        statusIsError = true,
+                    )
+                }
+            }
         }
-        val cleanToken = current.authToken.trim()
-        if (cleanToken.isEmpty()) {
+    }
+
+    fun disconnectP2p() {
+        viewModelScope.launch {
+            repository.disconnectP2p()
             _uiState.update {
                 it.copy(
-                    statusMessage = "Erişim tokenı boş olamaz.",
-                    statusIsError = true,
+                    isTesting = false,
+                    isConnectionHealthy = null,
+                    statusMessage = "P2P eşleştirmesi kaldırıldı.",
+                    statusIsError = false,
                 )
             }
-            return
         }
-        _uiState.update { it.copy(serverUrl = normalizedUrl, authToken = cleanToken) }
-        saveAndTestConnection(normalizedUrl, cleanToken)
     }
 
     private fun pairWithP2pQr(payload: QrP2pPairingPayload) {
@@ -186,6 +226,7 @@ class SettingsViewModel(
                 _uiState.update {
                     it.copy(
                         isTesting = false,
+                        isConnectionHealthy = true,
                         statusMessage = "P2P eşleştirme başarılı (${result.latencyMs} ms)",
                         statusIsError = false,
                     )
@@ -194,39 +235,8 @@ class SettingsViewModel(
                 _uiState.update {
                     it.copy(
                         isTesting = false,
+                        isConnectionHealthy = false,
                         statusMessage = result.errorMessage ?: "P2P eşleştirme başarısız.",
-                        statusIsError = true,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun saveAndTestConnection(url: String, token: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isTesting = true) }
-            repository.saveConnection(url, token)
-            val result = repository.testConnection(url, token)
-            if (result.ok) {
-                // Warm overview cache and widget immediately after pairing
-                repository.fetchOverview(updateWidget = true)
-                val remoteStopInfo = if (result.health?.allowRemoteStop == true) {
-                    " • Uzak durdurma açık"
-                } else {
-                    ""
-                }
-                _uiState.update {
-                    it.copy(
-                        isTesting = false,
-                        statusMessage = "Bağlantı başarılı (${result.latencyMs} ms)$remoteStopInfo",
-                        statusIsError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isTesting = false,
-                        statusMessage = result.errorMessage ?: "Bağlantı başarısız.",
                         statusIsError = true,
                     )
                 }

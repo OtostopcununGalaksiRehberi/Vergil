@@ -207,8 +207,8 @@ fun OfflineBanner(
 ) {
     ObsidianCard(
         modifier = modifier,
-        containerColor = Color(0xFF191D26),
-        borderColor = VergilColors.Amber.copy(alpha = 0.35f),
+        containerColor = VergilColors.Card,
+        borderColor = VergilColors.Amber.copy(alpha = 0.4f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(
@@ -246,8 +246,8 @@ fun OfflineBanner(
             OutlinedButton(
                 onClick = onRetry,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                border = BorderStroke(1.dp, VergilColors.IceBlue.copy(alpha = 0.6f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.IceBlue),
+                border = BorderStroke(1.dp, VergilColors.Amber.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.Amber),
                 shape = RoundedCornerShape(10.dp),
             ) {
                 Text(
@@ -266,24 +266,24 @@ fun SetupPromptCard(
 ) {
     ObsidianCard(
         modifier = modifier,
-        borderColor = VergilColors.IceBlue.copy(alpha = 0.4f),
+        borderColor = VergilColors.Amber.copy(alpha = 0.45f),
     ) {
         Text(
-            text = "Vergil PC Sunucusunu Bağla",
+            text = "Vergil Masaüstünü P2P ile Eşleştir",
             style = MaterialTheme.typography.titleMedium,
             color = VergilColors.TextPrimary,
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Canlı proje durumu, kota ve istatistikleri görmek için Ayarlar'dan QR kod okutun veya HTTPS sunucu bilgilerini girin.",
+            text = "Canlı proje durumu, kota ve istatistikleri görmek için Ayarlar'dan 2 dakikalık P2P QR kodunu okutun.",
             style = MaterialTheme.typography.bodyMedium,
             color = VergilColors.TextSecondary,
         )
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
             onClick = onOpenSettings,
-            border = BorderStroke(1.dp, VergilColors.IceBlue),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.IceBlue),
+            border = BorderStroke(1.dp, VergilColors.Amber),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = VergilColors.Amber),
             shape = RoundedCornerShape(10.dp),
         ) {
             Text(text = "Ayarlara Git")
@@ -294,14 +294,14 @@ fun SetupPromptCard(
 fun severityColor(severity: String): Color = when (severity.lowercase()) {
     "danger" -> VergilColors.Crimson
     "warn" -> VergilColors.Amber
-    else -> VergilColors.IceBlue
+    else -> VergilColors.Amber
 }
 
 fun stateAccentColor(state: String): Color = when (state.uppercase()) {
     ProjectState.RUNNING -> VergilColors.Emerald
     ProjectState.STOPPING -> VergilColors.Amber
     ProjectState.QUOTA_WAIT -> VergilColors.Amber
-    ProjectState.ACTIVE -> VergilColors.IceBlue
+    ProjectState.ACTIVE -> VergilColors.Amber
     ProjectState.BLOCKED -> VergilColors.Crimson
     else -> VergilColors.TextSecondary
 }
@@ -310,7 +310,7 @@ fun stateBackgroundColor(state: String): Color = when (state.uppercase()) {
     ProjectState.RUNNING -> VergilColors.EmeraldMuted
     ProjectState.STOPPING -> VergilColors.AmberMuted
     ProjectState.QUOTA_WAIT -> VergilColors.AmberMuted
-    ProjectState.ACTIVE -> VergilColors.IceBlueMuted
+    ProjectState.ACTIVE -> VergilColors.AmberMuted
     ProjectState.BLOCKED -> VergilColors.CrimsonMuted
     else -> VergilColors.CardElevated
 }

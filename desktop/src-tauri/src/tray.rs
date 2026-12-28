@@ -254,7 +254,7 @@ pub fn setup_tray_with_error(
 }
 
 /// Generate an in-memory 32x32 RGBA Tauri [`Image`] featuring the transparent-background
-/// 03 Tutulma (Eclipse) curved warm cream arc, tapered Spice Amber crescent, and micro status dot.
+/// 03 Tutulma (Eclipse) centered 360° warm cream ring, inner top-left Spice Amber crescent, and micro status dot.
 pub fn build_tray_icon(running: bool) -> Image<'static> {
     Image::new_owned(build_tray_icon_rgba(running), ICON_SIZE, ICON_SIZE)
 }
@@ -272,68 +272,51 @@ pub fn build_tray_icon_rgba(running: bool) -> Vec<u8> {
         [208u8, 47, 47] // #D02F2F crimson
     };
 
-    // Unified 03 Tutulma geometry in normalized [-1, 1] coordinates (zero straight lines).
-    const THETA: f32 = 28.0_f32 * std::f32::consts::PI / 180.0;
-    const ARC_CX: f32 = -0.07;
-    const ARC_CY: f32 = -0.04;
-    const ARC_R: f32 = 0.59;
-    const ARC_HALF_W: f32 = 0.135;
-    const ARC_HALF_SPAN: f32 = 108.0_f32 * std::f32::consts::PI / 180.0;
-    const CRES_OUT_R: f32 = 0.68;
-    const CRES_OFFSET: f32 = 0.58;
-    const CRES_IN_R: f32 = 1.01;
+    // 03 Tutulma exact geometry scaled 0.25 from the 128x128 reference coordinate system:
+    // - Centered 360° warm cream ring: center (16.0, 16.0), r = 11.375, half_stroke = 1.625 (outer 13.0, inner 9.75)
+    // - Inner top-left (~10:30) Spice Amber crescent: outer (16.0, 16.0) r = 8.25 minus inner cut (18.25, 18.25) r = 8.25
+    // - Bottom-right micro status dot: center (27.0, 27.0), r = 2.75
+    const RING_CX: f32 = 16.0;
+    const RING_CY: f32 = 16.0;
+    const RING_R: f32 = 11.375;
+    const RING_HALF_STROKE: f32 = 1.625;
 
-    let ux = THETA.cos();
-    let uy = THETA.sin();
-    let arc_center_angle = THETA + std::f32::consts::PI;
-    let rot_cos = (-arc_center_angle).cos();
-    let rot_sin = (-arc_center_angle).sin();
-    let sc_x = ARC_HALF_SPAN.cos();
-    let sc_y = ARC_HALF_SPAN.sin();
+    const CRES_INNER_CX: f32 = 18.25;
+    const CRES_INNER_CY: f32 = 18.25;
+    const CRES_R: f32 = 8.25;
 
-    let cres_out_cx = 0.16 * ux;
-    let cres_out_cy = 0.16 * uy;
-    let cres_in_cx = cres_out_cx - CRES_OFFSET * ux;
-    let cres_in_cy = cres_out_cy - CRES_OFFSET * uy;
-
-    let scale = 16.0_f32 * 0.96; // 15.36 px per normalized unit
+    const DOT_CX: f32 = 27.0;
+    const DOT_CY: f32 = 27.0;
+    const DOT_KNOCKOUT_R: f32 = 3.0;
+    const DOT_R: f32 = 2.75;
 
     for y in 0..size {
         for x in 0..size {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
-            let nx = (px - 16.0) / scale;
-            let ny = (py - 16.0) / scale;
 
-            // 1. Thick ~216-deg warm cream eclipse arc with rounded caps.
-            let adx = nx - ARC_CX;
-            let ady = ny - ARC_CY;
-            let rx = adx * rot_cos - ady * rot_sin;
-            let ry = (adx * rot_sin + ady * rot_cos).abs();
-            let sdf_arc_norm = if rx * sc_y >= ry * sc_x {
-                (rx.hypot(ry) - ARC_R).abs() - ARC_HALF_W
-            } else {
-                (rx - ARC_R * sc_x).hypot(ry - ARC_R * sc_y) - ARC_HALF_W
-            };
-            let arc_alpha = smooth_coverage(sdf_arc_norm * scale);
+            // 1. Fully closed 360° warm cream circular ring (unbroken, centered at (16, 16)).
+            let dist_ring_center = (px - RING_CX).hypot(py - RING_CY);
+            let sdf_ring = (dist_ring_center - RING_R).abs() - RING_HALF_STROKE;
+            let ring_alpha = smooth_coverage(sdf_ring);
 
-            // 2. Curved tapered Spice Amber eclipse crescent (lune = outer circle minus inner circle).
-            let d_out = (nx - cres_out_cx).hypot(ny - cres_out_cy) - CRES_OUT_R;
-            let d_in = CRES_IN_R - (nx - cres_in_cx).hypot(ny - cres_in_cy);
-            let sdf_cres_norm = d_out.max(d_in);
-            let cres_alpha = smooth_coverage(sdf_cres_norm * scale);
+            // 2. Inner top-left (~10:30) curved Spice Amber crescent inside the cream ring void.
+            let d_outer = dist_ring_center - CRES_R;
+            let d_inner = (px - CRES_INNER_CX).hypot(py - CRES_INNER_CY) - CRES_R;
+            let sdf_cres = d_outer.max(-d_inner);
+            let cres_alpha = smooth_coverage(sdf_cres);
 
-            // Composite cream arc + amber crescent over transparent canvas.
+            // Composite cream ring + inner amber crescent over transparent canvas.
             let mut out_rgb = [0.0_f32; 3];
             let mut out_a = 0.0_f32;
 
-            if arc_alpha > 0.0 {
+            if ring_alpha > 0.0 {
                 out_rgb = [
-                    cream_color[0] as f32 * arc_alpha,
-                    cream_color[1] as f32 * arc_alpha,
-                    cream_color[2] as f32 * arc_alpha,
+                    cream_color[0] as f32 * ring_alpha,
+                    cream_color[1] as f32 * ring_alpha,
+                    cream_color[2] as f32 * ring_alpha,
                 ];
-                out_a = arc_alpha;
+                out_a = ring_alpha;
             }
             if cres_alpha > 0.0 {
                 let inv = 1.0 - cres_alpha;
@@ -344,16 +327,16 @@ pub fn build_tray_icon_rgba(running: bool) -> Vec<u8> {
             }
 
             // 3. Bottom-right micro status dot (#10B981 / #D02F2F) with clean transparent knockout ring.
-            let dist_dot = (px - 27.0).hypot(py - 27.0);
-            if dist_dot < 4.3 {
-                let knockout = smooth_coverage(dist_dot - 3.5);
+            let dist_dot = (px - DOT_CX).hypot(py - DOT_CY);
+            if dist_dot < DOT_KNOCKOUT_R + 0.8 {
+                let knockout = smooth_coverage(dist_dot - DOT_KNOCKOUT_R);
                 let keep = 1.0 - knockout;
                 out_rgb[0] *= keep;
                 out_rgb[1] *= keep;
                 out_rgb[2] *= keep;
                 out_a *= keep;
 
-                let dot_alpha = smooth_coverage(dist_dot - 2.6);
+                let dot_alpha = smooth_coverage(dist_dot - DOT_R);
                 if dot_alpha > 0.0 {
                     let inv = 1.0 - dot_alpha;
                     out_rgb[0] = status_color[0] as f32 * dot_alpha + out_rgb[0] * inv;
@@ -415,28 +398,64 @@ mod tests {
             [buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]]
         };
 
-        // Transparent canvas: outer corners and the eclipsed center void must be fully transparent
-        // (no dark background squircle box).
+        // Transparent canvas: outer corners and ring center (16, 16) void must be fully transparent.
         assert_eq!(pixel(&running_rgba, 0, 0)[3], 0);
         assert_eq!(pixel(&running_rgba, 31, 0)[3], 0);
         assert_eq!(pixel(&running_rgba, 0, 31)[3], 0);
         assert_eq!(pixel(&running_rgba, 31, 31)[3], 0);
         assert_eq!(pixel(&running_rgba, 16, 16)[3], 0);
+        assert_eq!(pixel(&running_rgba, 15, 15)[3], 0);
 
-        // Warm cream (#F5E6B5) ~216-deg curved eclipse arc on the left (6, 16) and top (14, 6).
-        assert_eq!(pixel(&running_rgba, 6, 16), [245, 230, 181, 255]);
-        assert_eq!(pixel(&running_rgba, 14, 6), [245, 230, 181, 255]);
+        // Zero exterior overflow outside the cream ring at top-left.
+        assert_eq!(pixel(&running_rgba, 5, 5)[3], 0);
+        assert_eq!(pixel(&running_rgba, 3, 8)[3], 0);
+        assert_eq!(pixel(&running_rgba, 8, 3)[3], 0);
 
-        // Clean transparent negative-space channel between the cream arc and amber crescent.
-        assert_eq!(pixel(&running_rgba, 22, 11)[3], 0);
+        // Fully closed 360° warm cream (#F5E6B5) ring verified across all 8 compass directions
+        // and a full 36-step sweep along r = 11.375 around (16.0, 16.0).
+        let ring_samples = [
+            (16, 4),  // N
+            (24, 7),  // NE
+            (27, 16), // E
+            (24, 24), // SE
+            (16, 27), // S
+            (7, 24),  // SW
+            (4, 16),  // W
+            (7, 7),   // NW
+        ];
+        for (rx, ry) in ring_samples {
+            assert_eq!(
+                pixel(&running_rgba, rx, ry),
+                [245, 230, 181, 255],
+                "expected solid warm cream ring at ({rx}, {ry})"
+            );
+        }
+        for step in 0..36 {
+            let angle = (step as f32) * std::f32::consts::TAU / 36.0;
+            let sx = (16.0 + 11.375 * angle.cos()).floor() as usize;
+            let sy = (16.0 + 11.375 * angle.sin()).floor() as usize;
+            assert_eq!(
+                pixel(&running_rgba, sx, sy),
+                [245, 230, 181, 255],
+                "expected uninterrupted 360° cream ring at step {step} ({sx}, {sy})"
+            );
+        }
 
-        // Curved tapered Spice Amber (#D97706) eclipse crescent belly on the right / lower-right.
-        assert_eq!(pixel(&running_rgba, 25, 20), [217, 119, 6, 255]);
-        assert_eq!(pixel(&running_rgba, 26, 17), [217, 119, 6, 255]);
+        // Inner top-left (~10:30) curved Spice Amber (#D97706) crescent inside the cream ring void.
+        assert_eq!(pixel(&running_rgba, 11, 11), [217, 119, 6, 255]);
+        assert_eq!(pixel(&running_rgba, 10, 13), [217, 119, 6, 255]);
+        assert_eq!(pixel(&running_rgba, 13, 10), [217, 119, 6, 255]);
 
-        // Bottom-right micro status dot: emerald green (#10B981) when running, crimson (#D02F2F) when stopped.
+        // Opposite inner void (bottom-right inside the ring) has no amber crescent.
+        assert_eq!(pixel(&running_rgba, 20, 20)[3], 0);
+        assert_eq!(pixel(&running_rgba, 21, 16)[3], 0);
+        assert_eq!(pixel(&running_rgba, 16, 21)[3], 0);
+
+        // Bottom-right micro status dot at (27.0, 27.0), r = 2.75: emerald (#10B981) running, crimson (#D02F2F) stopped.
         assert_eq!(pixel(&running_rgba, 27, 27), [16, 185, 129, 255]);
+        assert_eq!(pixel(&running_rgba, 26, 26), [16, 185, 129, 255]);
         assert_eq!(pixel(&stopped_rgba, 27, 27), [208, 47, 47, 255]);
+        assert_eq!(pixel(&stopped_rgba, 26, 26), [208, 47, 47, 255]);
 
         let img = build_tray_icon(true);
         assert_eq!(img.width(), ICON_SIZE);

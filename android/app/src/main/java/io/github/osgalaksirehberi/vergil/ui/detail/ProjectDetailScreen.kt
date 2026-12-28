@@ -139,7 +139,7 @@ fun ProjectDetailScreen(
                     if (state.isRefreshing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = VergilColors.IceBlue,
+                            color = VergilColors.Amber,
                             strokeWidth = 2.dp,
                         )
                     } else {
@@ -207,7 +207,7 @@ fun ProjectDetailScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(
-                            color = VergilColors.IceBlue,
+                            color = VergilColors.Amber,
                             strokeWidth = 2.5.dp,
                         )
                     }
@@ -364,8 +364,8 @@ fun ProjectDetailScreen(
                         viewModel.cancelGracefulStop()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VergilColors.IceBlue,
-                        contentColor = Color(0xFF061322),
+                        containerColor = VergilColors.Amber,
+                        contentColor = VergilColors.Background,
                     ),
                 ) {
                     Text("İptal Et")
@@ -675,22 +675,22 @@ private fun ProgressCard(progress: ProgressInfo) {
                 modifier = Modifier.weight(1f),
             )
             Surface(
-                color = VergilColors.IceBlueMuted,
+                color = VergilColors.AmberMuted,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, VergilColors.IceBlue.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, VergilColors.Amber.copy(alpha = 0.35f)),
             ) {
                 Text(
                     text = sourceLabel,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall,
-                    color = VergilColors.IceBlue,
+                    color = VergilColors.Amber,
                 )
             }
             Text(
                 text = "${progress.done}/${progress.total}",
                 style = MaterialTheme.typography.labelLarge,
                 fontFamily = FontFamily.Monospace,
-                color = VergilColors.IceBlue,
+                color = VergilColors.Amber,
             )
         }
 
@@ -701,7 +701,7 @@ private fun ProgressCard(progress: ProgressInfo) {
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(999.dp)),
-            color = VergilColors.IceBlue,
+            color = VergilColors.Amber,
             trackColor = VergilColors.Border,
             drawStopIndicator = {},
         )
@@ -734,7 +734,7 @@ private fun BmadCard(bmad: BmadInfo) {
                 text = "${bmad.done}/${bmad.total}",
                 style = MaterialTheme.typography.labelLarge,
                 fontFamily = FontFamily.Monospace,
-                color = VergilColors.IceBlue,
+                color = VergilColors.Amber,
             )
         }
 
@@ -745,7 +745,7 @@ private fun BmadCard(bmad: BmadInfo) {
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(RoundedCornerShape(999.dp)),
-            color = VergilColors.IceBlue,
+            color = VergilColors.Amber,
             trackColor = VergilColors.Border,
             drawStopIndicator = {},
         )
@@ -756,7 +756,7 @@ private fun BmadCard(bmad: BmadInfo) {
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             BmadMetricChip(label = "Tamam", count = bmad.done, color = VergilColors.Emerald)
-            BmadMetricChip(label = "İnceleme", count = bmad.review, color = VergilColors.IceBlue)
+            BmadMetricChip(label = "İnceleme", count = bmad.review, color = VergilColors.TextPrimary)
             BmadMetricChip(label = "Sürüyor", count = bmad.inProgress, color = VergilColors.Amber)
             BmadMetricChip(label = "Bekleyen", count = bmad.backlog, color = VergilColors.TextSecondary)
         }
@@ -820,7 +820,7 @@ private fun LiveEventsCard(events: List<LiveEvent>) {
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                         ),
-                        color = VergilColors.IceBlue,
+                        color = VergilColors.Amber,
                     )
                     Text(
                         text = ev.text,
@@ -891,7 +891,7 @@ private fun GitCard(git: GitInfo) {
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = FontFamily.Monospace,
                             ),
-                            color = VergilColors.IceBlue,
+                            color = VergilColors.Amber,
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

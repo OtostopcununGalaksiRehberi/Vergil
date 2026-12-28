@@ -18,8 +18,6 @@ object VergilColors {
     val Border = Color(0xFF243452)
     val BorderSubtle = Color(0xFF1C2A44)
 
-    val IceBlue = Color(0xFFD97706)
-    val IceBlueMuted = Color(0xFF31261E)
     val Emerald = Color(0xFF10B981)
     val EmeraldMuted = Color(0xFF132E2C)
     val Amber = Color(0xFFD97706)

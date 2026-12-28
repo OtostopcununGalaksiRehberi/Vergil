@@ -114,7 +114,7 @@ fun StatsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
-                                color = VergilColors.IceBlue,
+                                color = VergilColors.Amber,
                                 strokeWidth = 2.5.dp,
                             )
                         }
@@ -192,7 +192,7 @@ private fun RangeSelectorRow(
                         .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
                         .background(
-                            if (isSelected) VergilColors.IceBlueMuted else VergilColors.Card,
+                            if (isSelected) VergilColors.AmberMuted else VergilColors.Card,
                         )
                         .clickable { onSelect(range) }
                         .padding(vertical = 8.dp),
@@ -201,7 +201,7 @@ private fun RangeSelectorRow(
                     Text(
                         text = range.labelTr,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isSelected) VergilColors.IceBlue else VergilColors.TextSecondary,
+                        color = if (isSelected) VergilColors.Amber else VergilColors.TextSecondary,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -223,7 +223,7 @@ private fun ServerStatsCard(card: StatsCard) {
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.labelMedium,
-                color = VergilColors.IceBlue,
+                color = VergilColors.Amber,
                 fontWeight = FontWeight.Bold,
             )
             Row(
@@ -277,7 +277,7 @@ private fun ServerStatsCard(card: StatsCard) {
                     } else {
                         MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
                     },
-                    color = if (row.emphasis) VergilColors.IceBlue else VergilColors.TextPrimary,
+                    color = if (row.emphasis) VergilColors.Amber else VergilColors.TextPrimary,
                     fontWeight = if (row.emphasis) FontWeight.Bold else FontWeight.Medium,
                 )
             }

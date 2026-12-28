@@ -8,21 +8,6 @@ import org.junit.Test
 class QrPairingParserTest {
 
     @Test
-    fun `parses valid v1 QR pairing payload and strips trailing slash`() {
-        val raw = """
-            {"v":1,"app":"vergil","url":"https://my-pc.my-tailnet.ts.net/","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
-        """.trimIndent()
-
-        val result = QrPairingParser.parse(raw)
-        assertTrue(result is QrParseResult.Success)
-        val payload = (result as QrParseResult.Success).payload
-        assertEquals(1, payload.v)
-        assertEquals("vergil", payload.app)
-        assertEquals("https://my-pc.my-tailnet.ts.net", payload.url)
-        assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", payload.token)
-    }
-
-    @Test
     fun `parses valid v2 P2P QR pairing payload`() {
         val raw = """
             {
@@ -70,6 +55,19 @@ class QrPairingParserTest {
     }
 
     @Test
+    fun `rejects legacy v1 HTTP QR with clear v3 upgrade guidance`() {
+        val legacyV1 = """
+            {"v":1,"app":"vergil","url":"https://example.invalid","token":"0123456789abcdef"}
+        """.trimIndent()
+
+        val result = QrPairingParser.parse(legacyV1)
+        assertTrue(result is QrParseResult.Error)
+        val message = (result as QrParseResult.Error).message
+        assertTrue(message.contains("v3"))
+        assertTrue(message.contains("P2P QR"))
+    }
+
+    @Test
     fun `rejects v2 P2P QR with missing or blank node_id`() {
         val missingNodeId = """
             {"v":2,"app":"vergil","mode":"p2p","relay_url":"https://relay.example.net","pair_token":"tok-1"}
@@ -96,58 +94,36 @@ class QrPairingParserTest {
     }
 
     @Test
-    fun `rejects v2 P2P QR with invalid mode or no reachable addresses`() {
+    fun `rejects v2 P2P QR with invalid mode, relay_url, direct_addrs, or no reachable addresses`() {
         val wrongMode = """
             {"v":2,"app":"vergil","mode":"http","node_id":"node-1","relay_url":"https://relay.example.net","pair_token":"tok-1"}
+        """.trimIndent()
+        val invalidRelay = """
+            {"v":2,"app":"vergil","mode":"p2p","node_id":"node-1","relay_url":"ftp://relay.example.net","pair_token":"tok-1"}
+        """.trimIndent()
+        val invalidDirectAddrs = """
+            {"v":2,"app":"vergil","mode":"p2p","node_id":"node-1","direct_addrs":[1234],"pair_token":"tok-1"}
         """.trimIndent()
         val noAddrs = """
             {"v":2,"app":"vergil","mode":"p2p","node_id":"node-1","direct_addrs":[],"pair_token":"tok-1"}
         """.trimIndent()
 
         assertTrue(QrPairingParser.parse(wrongMode) is QrParseResult.Error)
+        assertTrue(QrPairingParser.parse(invalidRelay) is QrParseResult.Error)
+        assertTrue(QrPairingParser.parse(invalidDirectAddrs) is QrParseResult.Error)
         assertTrue(QrPairingParser.parse(noAddrs) is QrParseResult.Error)
     }
 
     @Test
-    fun `rejects non-HTTPS cleartext URL in v1 QR payload`() {
-        val raw = """{"v":1,"app":"vergil","url":"http://192.168.1.10:8787","token":"secret123"}"""
-        val result = QrPairingParser.parse(raw)
-        assertTrue(result is QrParseResult.Error)
-    }
+    fun `rejects unsupported version, mismatched app, or malformed JSON`() {
+        val v3 = """{"v":3,"app":"vergil","mode":"p2p","node_id":"node-1","relay_url":"https://relay.example.net","pair_token":"tok"}"""
+        val v2MissingMode = """{"v":2,"app":"vergil","node_id":"node-1","relay_url":"https://relay.example.net","pair_token":"tok"}"""
+        val wrongApp = """{"v":2,"app":"other","mode":"p2p","node_id":"node-1","relay_url":"https://relay.example.net","pair_token":"tok"}"""
 
-    @Test
-    fun `rejects unsupported version`() {
-        val v3 = """{"v":3,"app":"vergil","url":"https://pc.tailnet.ts.net","token":"secret123"}"""
         assertTrue(QrPairingParser.parse(v3) is QrParseResult.Error)
-
-        val v2MissingMode = """{"v":2,"app":"vergil","url":"https://pc.tailnet.ts.net","token":"secret123"}"""
         assertTrue(QrPairingParser.parse(v2MissingMode) is QrParseResult.Error)
-    }
-
-    @Test
-    fun `rejects mismatched app name`() {
-        val rawV1 = """{"v":1,"app":"other","url":"https://pc.tailnet.ts.net","token":"secret123"}"""
-        val rawV2 = """{"v":2,"app":"other","mode":"p2p","node_id":"node-1","relay_url":"https://relay.example.net","pair_token":"tok"}"""
-        assertTrue(QrPairingParser.parse(rawV1) is QrParseResult.Error)
-        assertTrue(QrPairingParser.parse(rawV2) is QrParseResult.Error)
-    }
-
-    @Test
-    fun `rejects empty token or malformed JSON`() {
-        val blankToken = """{"v":1,"app":"vergil","url":"https://pc.tailnet.ts.net","token":"   "}"""
-        assertTrue(QrPairingParser.parse(blankToken) is QrParseResult.Error)
+        assertTrue(QrPairingParser.parse(wrongApp) is QrParseResult.Error)
         assertTrue(QrPairingParser.parse("not-json") is QrParseResult.Error)
         assertTrue(QrPairingParser.parse("") is QrParseResult.Error)
-    }
-
-    @Test
-    fun `normalizes valid HTTPS URLs and rejects invalid ones`() {
-        assertEquals(
-            "https://pc.tailnet.ts.net:8443",
-            QrPairingParser.normalizeAndValidateHttpsUrl("  https://pc.tailnet.ts.net:8443/// "),
-        )
-        assertNull(QrPairingParser.normalizeAndValidateHttpsUrl("http://pc.tailnet.ts.net"))
-        assertNull(QrPairingParser.normalizeAndValidateHttpsUrl("ftp://pc.tailnet.ts.net"))
-        assertNull(QrPairingParser.normalizeAndValidateHttpsUrl("https://"))
     }
 }

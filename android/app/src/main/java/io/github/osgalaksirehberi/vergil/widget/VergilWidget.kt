@@ -186,7 +186,7 @@ private fun VergilWidgetContent(
                 modifier = GlanceModifier.defaultWeight(),
                 maxLines = 1,
                 style = TextStyle(
-                    color = ColorProvider(Color(0xFFF1F5F9)),
+                    color = ColorProvider(Color(0xFFF5E6B5)),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                 ),
@@ -270,7 +270,7 @@ private fun VergilWidgetContent(
                 modifier = GlanceModifier.defaultWeight(),
                 maxLines = 1,
                 style = TextStyle(
-                    color = ColorProvider(Color(0xFF94A3B8)),
+                    color = ColorProvider(Color(0xFFDDD3BA)),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                 ),
@@ -303,9 +303,9 @@ private fun VergilWidgetContent(
                     style = TextStyle(
                         color = ColorProvider(
                             when (idx) {
-                                0 -> Color(0xFF60A5FA)
-                                1 -> Color(0xFFCBD5E1)
-                                else -> Color(0xFF93C5FD)
+                                0 -> Color(0xFFD97706)
+                                1 -> Color(0xFFF5E6B5)
+                                else -> Color(0xFFDDD3BA)
                             },
                         ),
                         fontSize = 10.5.sp,
@@ -315,10 +315,10 @@ private fun VergilWidgetContent(
             }
         } else {
             Text(
-                text = if (snapshot.isConfigured) "Kota verisi yok" else "HTTPS + Bearer güvenli bağlantı",
+                text = if (snapshot.isConfigured) "Kota verisi yok" else "Uçtan uca şifreli P2P bağlantı",
                 maxLines = 1,
                 style = TextStyle(
-                    color = ColorProvider(Color(0xFF64748B)),
+                    color = ColorProvider(Color(0xFF9E9785)),
                     fontSize = 10.5.sp,
                 ),
             )
@@ -327,19 +327,19 @@ private fun VergilWidgetContent(
 }
 
 private fun widgetStateColor(state: String): Color = when (state.uppercase()) {
-    ProjectState.RUNNING -> Color(0xFF22C55E)
-    ProjectState.STOPPING -> Color(0xFFF59E0B)
-    ProjectState.QUOTA_WAIT -> Color(0xFFF59E0B)
-    ProjectState.ACTIVE -> Color(0xFF60A5FA)
-    ProjectState.BLOCKED -> Color(0xFFEF4444)
-    else -> Color(0xFF94A3B8)
+    ProjectState.RUNNING -> Color(0xFF10B981)
+    ProjectState.STOPPING -> Color(0xFFD97706)
+    ProjectState.QUOTA_WAIT -> Color(0xFFD97706)
+    ProjectState.ACTIVE -> Color(0xFFD97706)
+    ProjectState.BLOCKED -> Color(0xFFD02F2F)
+    else -> Color(0xFF9E9785)
 }
 
 private fun widgetStateBgColor(state: String): Color = when (state.uppercase()) {
-    ProjectState.RUNNING -> Color(0xFF123023)
-    ProjectState.STOPPING -> Color(0xFF332611)
-    ProjectState.QUOTA_WAIT -> Color(0xFF332611)
-    ProjectState.ACTIVE -> Color(0xFF1E3A5F)
-    ProjectState.BLOCKED -> Color(0xFF35171C)
-    else -> Color(0xFF1E2A3A)
+    ProjectState.RUNNING -> Color(0xFF132E2C)
+    ProjectState.STOPPING -> Color(0xFF31261E)
+    ProjectState.QUOTA_WAIT -> Color(0xFF31261E)
+    ProjectState.ACTIVE -> Color(0xFF31261E)
+    ProjectState.BLOCKED -> Color(0xFF301C26)
+    else -> Color(0xFF1B2A44)
 }

@@ -175,11 +175,11 @@ private fun VergilBottomBar(
                 },
                 label = { Text("Projeler") },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = VergilColors.IceBlue,
-                    selectedTextColor = VergilColors.IceBlue,
+                    selectedIconColor = VergilColors.Amber,
+                    selectedTextColor = VergilColors.Amber,
                     unselectedIconColor = VergilColors.TextMuted,
                     unselectedTextColor = VergilColors.TextMuted,
-                    indicatorColor = VergilColors.IceBlueMuted,
+                    indicatorColor = VergilColors.AmberMuted,
                 ),
             )
             NavigationBarItem(
@@ -193,11 +193,11 @@ private fun VergilBottomBar(
                 },
                 label = { Text("İstatistik") },
                 colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = VergilColors.IceBlue,
-                    selectedTextColor = VergilColors.IceBlue,
+                    selectedIconColor = VergilColors.Amber,
+                    selectedTextColor = VergilColors.Amber,
                     unselectedIconColor = VergilColors.TextMuted,
                     unselectedTextColor = VergilColors.TextMuted,
-                    indicatorColor = VergilColors.IceBlueMuted,
+                    indicatorColor = VergilColors.AmberMuted,
                 ),
             )
         }

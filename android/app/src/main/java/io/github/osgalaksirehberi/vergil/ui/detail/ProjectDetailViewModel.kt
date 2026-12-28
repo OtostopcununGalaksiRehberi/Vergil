@@ -3,9 +3,9 @@ package io.github.osgalaksirehberi.vergil.ui.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.github.osgalaksirehberi.vergil.data.model.ApiResult
 import io.github.osgalaksirehberi.vergil.data.model.ProjectDetailResponse
 import io.github.osgalaksirehberi.vergil.data.model.StopMode
-import io.github.osgalaksirehberi.vergil.data.network.ApiResult
 import io.github.osgalaksirehberi.vergil.data.repository.VergilRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

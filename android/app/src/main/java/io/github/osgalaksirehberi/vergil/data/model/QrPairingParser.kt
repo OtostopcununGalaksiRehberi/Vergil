@@ -11,14 +11,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.net.URI
 
 @Serializable
-data class QrPairingPayload(
-    val v: Int,
-    val app: String,
-    val url: String,
-    val token: String,
-)
-
-@Serializable
 data class QrP2pPairingPayload(
     val v: Int,
     val app: String,
@@ -35,12 +27,11 @@ data class QrP2pPairingPayload(
 
 sealed class QrParseResult {
     data class P2pSuccess(val payload: QrP2pPairingPayload) : QrParseResult()
-    data class Success(val payload: QrPairingPayload) : QrParseResult()
     data class Error(val message: String) : QrParseResult()
 }
 
 object QrPairingParser {
-    private const val V1_HTTP_VERSION = 1
+    private const val V1_LEGACY_HTTP_VERSION = 1
     private const val V2_P2P_VERSION = 2
     private const val EXPECTED_APP = "vergil"
     private const val EXPECTED_P2P_MODE = "p2p"
@@ -69,7 +60,9 @@ object QrPairingParser {
 
         return when (version) {
             V2_P2P_VERSION -> parseV2P2p(root)
-            V1_HTTP_VERSION -> parseV1Http(root)
+            V1_LEGACY_HTTP_VERSION -> QrParseResult.Error(
+                "Bu QR kodu eski HTTP sürümüne (v1) ait. Vergil Masaüstü uygulamasını v3'e güncelleyip yeni P2P QR kodu üretin.",
+            )
             else -> QrParseResult.Error("Desteklenmeyen QR sürümü: v$version")
         }
     }
@@ -93,7 +86,7 @@ object QrPairingParser {
         val rawRelayUrl = root.stringField("relay_url")?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedRelayUrl = if (rawRelayUrl != null) {
             normalizeRelayUrl(rawRelayUrl)
-                ?: return QrParseResult.Error("Geçersiz relay URL adresi.")
+                ?: return QrParseResult.Error("Geçersiz röle URL adresi.")
         } else {
             null
         }
@@ -119,7 +112,7 @@ object QrPairingParser {
         }
 
         if (normalizedRelayUrl == null && directAddrs.isEmpty()) {
-            return QrParseResult.Error("En az bir relay adresi veya doğrudan adres gerekli.")
+            return QrParseResult.Error("En az bir röle adresi veya doğrudan adres gerekli.")
         }
 
         return QrParseResult.P2pSuccess(
@@ -131,30 +124,6 @@ object QrPairingParser {
                 relayUrl = normalizedRelayUrl,
                 directAddrs = directAddrs,
                 pairToken = pairToken,
-            ),
-        )
-    }
-
-    private fun parseV1Http(root: JsonObject): QrParseResult {
-        val rawUrl = root.stringField("url")
-            ?: return QrParseResult.Error("Geçersiz Vergil QR kodu.")
-        val rawToken = root.stringField("token")
-            ?: return QrParseResult.Error("Geçersiz Vergil QR kodu.")
-
-        val normalizedUrl = normalizeAndValidateHttpsUrl(rawUrl)
-            ?: return QrParseResult.Error("Sunucu URL'si geçerli bir HTTPS adresi olmalıdır.")
-
-        val token = rawToken.trim()
-        if (token.isEmpty()) {
-            return QrParseResult.Error("Erişim tokenı boş olamaz.")
-        }
-
-        return QrParseResult.Success(
-            QrPairingPayload(
-                v = V1_HTTP_VERSION,
-                app = EXPECTED_APP,
-                url = normalizedUrl,
-                token = token,
             ),
         )
     }
@@ -176,21 +145,6 @@ object QrPairingParser {
         }
         val scheme = uri.scheme?.lowercase() ?: return null
         if (scheme != "https" && scheme != "http") return null
-        val host = uri.host ?: return null
-        if (host.isBlank()) return null
-        return trimmed
-    }
-
-    fun normalizeAndValidateHttpsUrl(rawUrl: String): String? {
-        val trimmed = rawUrl.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return null
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            return null
-        }
-        val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme != "https") return null
         val host = uri.host ?: return null
         if (host.isBlank()) return null
         return trimmed

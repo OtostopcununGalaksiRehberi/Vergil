@@ -152,7 +152,7 @@ fun ProjectsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
-                                color = VergilColors.IceBlue,
+                                color = VergilColors.Amber,
                                 strokeWidth = 2.5.dp,
                             )
                         }
@@ -363,7 +363,7 @@ private fun ProjectRowCard(
     onClick: () -> Unit,
 ) {
     val borderColor = if (project.isActiveState) {
-        VergilColors.IceBlue.copy(alpha = 0.45f)
+        VergilColors.Amber.copy(alpha = 0.45f)
     } else {
         VergilColors.Border
     }
@@ -456,7 +456,7 @@ private fun ProjectRowCard(
                                 .weight(1f)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(999.dp)),
-                            color = VergilColors.IceBlue,
+                            color = VergilColors.Amber,
                             trackColor = VergilColors.Border,
                             drawStopIndicator = {},
                         )
