@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -28,11 +29,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.osgalaksirehberi.vergil.data.model.AgentMetric
 import io.github.osgalaksirehberi.vergil.data.model.ProjectState
 import io.github.osgalaksirehberi.vergil.ui.theme.VergilColors
+import java.util.Locale
 
 @Composable
 fun ObsidianCard(
@@ -289,6 +293,119 @@ fun SetupPromptCard(
             Text(text = "Ayarlara Git")
         }
     }
+}
+
+@Composable
+fun AgentMetricInlineStrip(
+    metrics: List<AgentMetric>,
+    maxItems: Int = 3,
+    modifier: Modifier = Modifier,
+) {
+    val visible = metrics
+        .filter { it.label.isNotBlank() && it.value.isNotBlank() }
+        .take(maxItems.coerceAtLeast(1))
+    if (visible.isEmpty()) return
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = VergilColors.Border,
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            visible.forEach { metric ->
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = metric.label.trim(),
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VergilColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = " · ",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = VergilColors.TextMuted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = metric.value.trim(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = agentMetricToneColor(metric.tone),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AgentMetricsTable(
+    metrics: List<AgentMetric>,
+    modifier: Modifier = Modifier,
+) {
+    val visible = metrics.filter { it.label.isNotBlank() && it.value.isNotBlank() }
+    if (visible.isEmpty()) return
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        visible.forEachIndexed { index, metric ->
+            if (index > 0) {
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = VergilColors.Border,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = metric.label.trim(),
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VergilColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = metric.value.trim(),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = agentMetricToneColor(metric.tone),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+fun agentMetricToneColor(tone: String?): Color = when (tone?.trim()?.lowercase(Locale.ROOT)) {
+    "ok" -> VergilColors.Emerald
+    "warn" -> VergilColors.Amber
+    "danger" -> VergilColors.Crimson
+    "accent" -> VergilColors.Amber
+    "muted" -> VergilColors.TextMuted
+    else -> VergilColors.TextPrimary
 }
 
 fun severityColor(severity: String): Color = when (severity.lowercase()) {

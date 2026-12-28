@@ -39,11 +39,13 @@ import io.github.osgalaksirehberi.vergil.R
 import io.github.osgalaksirehberi.vergil.VergilApplication
 import io.github.osgalaksirehberi.vergil.data.local.CachedJson
 import io.github.osgalaksirehberi.vergil.data.local.VergilSettings
+import io.github.osgalaksirehberi.vergil.data.model.AgentAdapterLabels
 import io.github.osgalaksirehberi.vergil.data.model.OverviewResponse
 import io.github.osgalaksirehberi.vergil.data.model.ProjectState
 import io.github.osgalaksirehberi.vergil.data.model.ProjectSummary
 import io.github.osgalaksirehberi.vergil.util.ProjectSorter
 import io.github.osgalaksirehberi.vergil.util.TimeFormatters
+import java.util.Locale
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.json.Json
 
@@ -52,6 +54,8 @@ data class VergilWidgetSnapshot(
     val project: ProjectSummary?,
     val quotaLines: List<String>,
     val updatedAgeLabel: String,
+    val agentSummary: String? = null,
+    val agentSummaryTone: String? = null,
 )
 
 class VergilWidget : GlanceAppWidget() {
@@ -128,13 +132,29 @@ class VergilWidget : GlanceAppWidget() {
             ""
         }
 
+        val resolvedAgent = resolveWidgetAgentSummary(selectedProject)
+
         return VergilWidgetSnapshot(
             isConfigured = true,
             project = selectedProject,
             quotaLines = quotaLines,
             updatedAgeLabel = updatedAge,
+            agentSummary = resolvedAgent?.first,
+            agentSummaryTone = resolvedAgent?.second,
         )
     }
+}
+
+internal fun resolveWidgetAgentSummary(project: ProjectSummary?): Pair<String, String?>? {
+    if (project == null) return null
+    val firstMetric = project.agentMetrics.firstOrNull {
+        it.label.isNotBlank() && it.value.isNotBlank()
+    }
+    if (firstMetric != null) {
+        return "${firstMetric.label.trim()}: ${firstMetric.value.trim()}" to firstMetric.tone
+    }
+    val adapterName = AgentAdapterLabels.displayName(project.agentAdapter, project.detectedAgent)
+    return adapterName?.let { it to null }
 }
 
 @Composable
@@ -253,14 +273,19 @@ private fun VergilWidgetContent(
                     } else if (project.bmadDone != null && project.bmadTotal != null && project.bmadTotal > 0) {
                         add("${project.bmadDone}/${project.bmadTotal}")
                     }
-                    if (isEmpty() && !project.detectedAgent.isNullOrBlank()) {
-                        add(project.detectedAgent)
-                    }
                     if (isEmpty() && !project.branch.isNullOrBlank()) {
                         add(project.branch)
                     }
                     if (isEmpty()) {
-                        add(project.tier.uppercase())
+                        val adapterFallback = AgentAdapterLabels.displayName(
+                            adapterId = project.agentAdapter,
+                            detectedAgent = project.detectedAgent,
+                        )
+                        if (adapterFallback != null && adapterFallback != snapshot.agentSummary) {
+                            add(adapterFallback)
+                        } else {
+                            add(project.tier.uppercase())
+                        }
                     }
                 }.joinToString(" • ")
             }
@@ -289,11 +314,26 @@ private fun VergilWidgetContent(
             }
         }
 
-        Spacer(modifier = GlanceModifier.height(4.dp))
+        val hasAgentSummary = !snapshot.agentSummary.isNullOrBlank()
+        if (hasAgentSummary) {
+            Spacer(modifier = GlanceModifier.height(3.dp))
+            Text(
+                text = snapshot.agentSummary.orEmpty(),
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(widgetMetricToneColor(snapshot.agentSummaryTone)),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
 
-        // Rows 3-5: up to 3 server-driven quota lines filtered by show_in_widget == true
-        if (snapshot.quotaLines.isNotEmpty()) {
-            snapshot.quotaLines.forEachIndexed { idx, line ->
+        Spacer(modifier = GlanceModifier.height(if (hasAgentSummary) 2.dp else 4.dp))
+
+        // Quota lines capped so 4x2 widget never overflows vertically
+        val visibleQuotaLines = snapshot.quotaLines.take(if (hasAgentSummary) 2 else 3)
+        if (visibleQuotaLines.isNotEmpty()) {
+            visibleQuotaLines.forEachIndexed { idx, line ->
                 if (idx > 0) {
                     Spacer(modifier = GlanceModifier.height(2.dp))
                 }
@@ -313,7 +353,7 @@ private fun VergilWidgetContent(
                     ),
                 )
             }
-        } else {
+        } else if (!hasAgentSummary || !snapshot.isConfigured) {
             Text(
                 text = if (snapshot.isConfigured) "Kota verisi yok" else "Uçtan uca şifreli P2P bağlantı",
                 maxLines = 1,
@@ -324,6 +364,15 @@ private fun VergilWidgetContent(
             )
         }
     }
+}
+
+private fun widgetMetricToneColor(tone: String?): Color = when (tone?.trim()?.lowercase(Locale.ROOT)) {
+    "ok" -> Color(0xFF10B981)
+    "warn" -> Color(0xFFD97706)
+    "danger" -> Color(0xFFD02F2F)
+    "accent" -> Color(0xFFD97706)
+    "muted" -> Color(0xFF9E9785)
+    else -> Color(0xFFF5E6B5)
 }
 
 private fun widgetStateColor(state: String): Color = when (state.uppercase()) {

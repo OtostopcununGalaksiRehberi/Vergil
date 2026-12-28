@@ -1,5 +1,8 @@
 package io.github.osgalaksirehberi.vergil.data.model
 
+import io.github.osgalaksirehberi.vergil.ui.components.agentMetricToneColor
+import io.github.osgalaksirehberi.vergil.ui.theme.VergilColors
+import io.github.osgalaksirehberi.vergil.widget.resolveWidgetAgentSummary
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -472,5 +475,195 @@ class ApiModelsSerializationTest {
             ProjectState.sortPriority(ProjectState.BLOCKED) <
                 ProjectState.sortPriority(ProjectState.IDLE),
         )
+    }
+
+    @Test
+    fun `parses overview and detail with agent_adapter and all agent_metrics tones`() {
+        val overviewRaw = """
+            {
+              "generated_at": "2026-12-28T20:15:00+03:00",
+              "quotas": [],
+              "projects": [
+                {
+                  "slug": "sample-service",
+                  "name": "Sample Service",
+                  "tier": "ralph",
+                  "state": "RUNNING",
+                  "branch": "feat/agent-telemetry",
+                  "dirty_count": 1,
+                  "detected_agent": "claude",
+                  "agent_adapter": "claude_code",
+                  "agent_metrics": [
+                    { "key": "status", "label": "Oturum", "value": "Aktif", "tone": "ok" },
+                    { "key": "context", "label": "Bağlam", "value": "%82", "tone": "warn" },
+                    { "key": "errors", "label": "Hata", "value": "2", "tone": "danger" },
+                    { "key": "cost", "label": "Maliyet", "value": "${'$'}1.45", "tone": "accent" },
+                    { "key": "cache", "label": "Önbellek", "value": "48K", "tone": "muted" },
+                    { "key": "model", "label": "Model", "value": "sonnet" }
+                  ],
+                  "last_activity_at": "2026-12-28T20:14:50+03:00"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val overview = json.decodeFromString<OverviewResponse>(overviewRaw)
+        assertEquals(1, overview.projects.size)
+        val project = overview.projects[0]
+        assertEquals("claude_code", project.agentAdapter)
+        assertEquals(6, project.agentMetrics.size)
+        assertEquals(AgentMetric("status", "Oturum", "Aktif", "ok"), project.agentMetrics[0])
+        assertEquals("warn", project.agentMetrics[1].tone)
+        assertEquals("danger", project.agentMetrics[2].tone)
+        assertEquals("accent", project.agentMetrics[3].tone)
+        assertEquals("muted", project.agentMetrics[4].tone)
+        assertNull(project.agentMetrics[5].tone)
+
+        val detailRaw = """
+            {
+              "slug": "sample-service",
+              "name": "Sample Service",
+              "tier": "ralph",
+              "state": "RUNNING",
+              "allow_remote_stop": true,
+              "detected_agent": "antigravity",
+              "agent_adapter": "antigravity",
+              "agent_metrics": [
+                { "key": "model", "label": "Model", "value": "gemini-pro", "tone": "accent" },
+                { "key": "tokens", "label": "Token", "value": "124K", "tone": "ok" },
+                { "key": "latency", "label": "Gecikme", "value": "1.8s", "tone": "warn" },
+                { "key": "retries", "label": "Yeniden", "value": "3", "tone": "danger" },
+                { "key": "idle", "label": "Bekleme", "value": "0sn", "tone": "muted" },
+                { "key": "note", "label": "Not", "value": "Normal", "tone": null }
+              ],
+              "runner": {
+                "pid": 20480,
+                "pid_alive": true
+              },
+              "bmad": null,
+              "live_events": [],
+              "git": null
+            }
+        """.trimIndent()
+
+        val detail = json.decodeFromString<ProjectDetailResponse>(detailRaw)
+        assertEquals("antigravity", detail.agentAdapter)
+        assertEquals(6, detail.agentMetrics.size)
+        assertEquals("accent", detail.agentMetrics[0].tone)
+        assertEquals("ok", detail.agentMetrics[1].tone)
+        assertEquals("warn", detail.agentMetrics[2].tone)
+        assertEquals("danger", detail.agentMetrics[3].tone)
+        assertEquals("muted", detail.agentMetrics[4].tone)
+        assertNull(detail.agentMetrics[5].tone)
+    }
+
+    @Test
+    fun `defaults agent_adapter to null and agent_metrics to emptyList when omitted`() {
+        val legacyOverviewRaw = """
+            {
+              "generated_at": "2026-12-26T21:10:00+03:00",
+              "quotas": [],
+              "projects": [
+                {
+                  "slug": "legacy-repo",
+                  "name": "Legacy Repo",
+                  "tier": "git",
+                  "state": "IDLE"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val legacyOverview = json.decodeFromString<OverviewResponse>(legacyOverviewRaw)
+        val legacyProject = legacyOverview.projects[0]
+        assertNull(legacyProject.agentAdapter)
+        assertTrue(legacyProject.agentMetrics.isEmpty())
+
+        val legacyDetailRaw = """
+            {
+              "slug": "legacy-repo",
+              "name": "Legacy Repo",
+              "tier": "git",
+              "state": "IDLE"
+            }
+        """.trimIndent()
+
+        val legacyDetail = json.decodeFromString<ProjectDetailResponse>(legacyDetailRaw)
+        assertNull(legacyDetail.agentAdapter)
+        assertTrue(legacyDetail.agentMetrics.isEmpty())
+    }
+
+    @Test
+    fun `formats AgentAdapterLabels displayName for all adapters and fallbacks`() {
+        assertEquals("Claude Code", AgentAdapterLabels.displayName("claude_code", null))
+        assertEquals("Claude Code", AgentAdapterLabels.displayName("CLAUDE_CODE", "claude"))
+        assertEquals("Antigravity", AgentAdapterLabels.displayName("antigravity", null))
+        assertEquals("Codex", AgentAdapterLabels.displayName("codex", null))
+        assertEquals("Cline", AgentAdapterLabels.displayName("cline", null))
+        assertEquals("Cline", AgentAdapterLabels.displayName("CLINE", null))
+        assertEquals("Roo Code", AgentAdapterLabels.displayName("roo_code", null))
+
+        assertEquals("Custom Runner", AgentAdapterLabels.displayName("vergil_yaml", "Custom Runner"))
+        assertEquals("Özel Ajan", AgentAdapterLabels.displayName("vergil_yaml", null))
+        assertEquals("Özel Ajan", AgentAdapterLabels.displayName("vergil_yaml", "   "))
+
+        assertEquals("aider", AgentAdapterLabels.displayName("generic_cli", "aider"))
+        assertNull(AgentAdapterLabels.displayName("generic_cli", null))
+        assertNull(AgentAdapterLabels.displayName("generic_cli", "  "))
+
+        assertEquals("Open Hands", AgentAdapterLabels.displayName("open_hands", null))
+        assertEquals("My Custom Agent", AgentAdapterLabels.displayName("my-custom_agent", null))
+
+        assertEquals("claude", AgentAdapterLabels.displayName(null, "  claude  "))
+        assertNull(AgentAdapterLabels.displayName(null, null))
+        assertNull(AgentAdapterLabels.displayName("   ", "   "))
+    }
+
+    @Test
+    fun `maps agentMetricToneColor to Model B palette`() {
+        assertEquals(VergilColors.Emerald, agentMetricToneColor("ok"))
+        assertEquals(VergilColors.Emerald, agentMetricToneColor(" OK "))
+        assertEquals(VergilColors.Amber, agentMetricToneColor("warn"))
+        assertEquals(VergilColors.Crimson, agentMetricToneColor("danger"))
+        assertEquals(VergilColors.Amber, agentMetricToneColor("accent"))
+        assertEquals(VergilColors.TextMuted, agentMetricToneColor("muted"))
+        assertEquals(VergilColors.TextPrimary, agentMetricToneColor(null))
+        assertEquals(VergilColors.TextPrimary, agentMetricToneColor("unknown"))
+    }
+
+    @Test
+    fun `resolves widget agent summary from first meaningful metric or adapter name`() {
+        val withMetrics = ProjectSummary(
+            slug = "sample-service",
+            name = "Sample Service",
+            tier = "ralph",
+            state = "RUNNING",
+            agentAdapter = "claude_code",
+            agentMetrics = listOf(
+                AgentMetric(key = "empty", label = "   ", value = "12"),
+                AgentMetric(key = "cost", label = "Maliyet", value = "${'$'}1.42", tone = "accent"),
+                AgentMetric(key = "tokens", label = "Token", value = "420K", tone = "ok"),
+            ),
+        )
+        assertEquals("Maliyet: ${'$'}1.42" to "accent", resolveWidgetAgentSummary(withMetrics))
+
+        val adapterOnly = ProjectSummary(
+            slug = "sample-service",
+            name = "Sample Service",
+            tier = "git",
+            state = "ACTIVE",
+            agentAdapter = "claude_code",
+            agentMetrics = emptyList(),
+        )
+        assertEquals("Claude Code" to null, resolveWidgetAgentSummary(adapterOnly))
+
+        val emptyProject = ProjectSummary(
+            slug = "plain-repo",
+            name = "Plain Repo",
+            tier = "git",
+            state = "IDLE",
+        )
+        assertNull(resolveWidgetAgentSummary(emptyProject))
+        assertNull(resolveWidgetAgentSummary(null))
     }
 }

@@ -58,15 +58,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.osgalaksirehberi.vergil.data.model.AgentAdapterLabels
 import io.github.osgalaksirehberi.vergil.data.model.BmadInfo
 import io.github.osgalaksirehberi.vergil.data.model.GitInfo
 import io.github.osgalaksirehberi.vergil.data.model.LiveEvent
 import io.github.osgalaksirehberi.vergil.data.model.ProgressInfo
 import io.github.osgalaksirehberi.vergil.data.model.ProjectDetailResponse
+import io.github.osgalaksirehberi.vergil.data.model.ProjectState
+import io.github.osgalaksirehberi.vergil.ui.components.AgentMetricsTable
 import io.github.osgalaksirehberi.vergil.ui.components.ObsidianCard
 import io.github.osgalaksirehberi.vergil.ui.components.OfflineBanner
 import io.github.osgalaksirehberi.vergil.ui.components.ProjectStateBadge
 import io.github.osgalaksirehberi.vergil.ui.components.SectionHeader
+import io.github.osgalaksirehberi.vergil.ui.components.stateAccentColor
 import io.github.osgalaksirehberi.vergil.ui.theme.VergilColors
 import io.github.osgalaksirehberi.vergil.util.TimeFormatters
 import kotlinx.coroutines.delay
@@ -215,6 +219,19 @@ fun ProjectDetailScreen(
             } else if (detail != null) {
                 item(key = "status_card") {
                     StatusCard(detail = detail, pollIntervalSec = state.pollIntervalSec)
+                }
+
+                val adapterName = AgentAdapterLabels.displayName(
+                    adapterId = detail.agentAdapter,
+                    detectedAgent = detail.detectedAgent,
+                )
+                if (detail.agentMetrics.isNotEmpty() || adapterName != null) {
+                    item(key = "agent_telemetry_card") {
+                        AgentTelemetryCard(
+                            adapterName = adapterName,
+                            detail = detail,
+                        )
+                    }
                 }
 
                 val showStart = detail.canStart
@@ -471,7 +488,7 @@ private fun StatusCard(
         Spacer(modifier = Modifier.height(12.dp))
 
         DetailInfoRow(label = "Seviye", value = detail.tier.uppercase())
-        detail.detectedAgent?.takeIf { it.isNotBlank() }?.let { agent ->
+        AgentAdapterLabels.displayName(detail.agentAdapter, detail.detectedAgent)?.let { agent ->
             DetailInfoRow(label = "Ajan", value = agent, mono = true)
         }
         if (runner != null) {
@@ -527,6 +544,57 @@ private fun StatusCard(
             style = MaterialTheme.typography.labelSmall,
             color = VergilColors.TextMuted,
         )
+    }
+}
+
+@Composable
+private fun AgentTelemetryCard(
+    adapterName: String?,
+    detail: ProjectDetailResponse,
+) {
+    val runner = detail.runner
+    val statusMeta = when {
+        runner?.pid != null && runner.pidAlive -> "PID ${runner.pid} • Canlı" to VergilColors.Emerald
+        runner?.pid != null -> "PID ${runner.pid} • Durdu" to VergilColors.TextMuted
+        else -> ProjectState.labelTr(detail.state) to stateAccentColor(detail.state)
+    }
+    val visibleMetrics = detail.agentMetrics.take(4)
+
+    ObsidianCard {
+        SectionHeader(title = "AJAN & TELEMETRİ")
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = adapterName ?: "Ajan",
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleSmall,
+                color = VergilColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = statusMeta.first,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = statusMeta.second,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (visibleMetrics.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(thickness = 1.dp, color = VergilColors.Border)
+            AgentMetricsTable(metrics = visibleMetrics)
+        }
     }
 }
 

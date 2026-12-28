@@ -1,5 +1,6 @@
 package io.github.osgalaksirehberi.vergil.data.model
 
+import java.util.Locale
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -66,6 +67,14 @@ data class ProgressInfo(
 )
 
 @Serializable
+data class AgentMetric(
+    val key: String,
+    val label: String,
+    val value: String,
+    val tone: String? = null,
+)
+
+@Serializable
 data class ProjectSummary(
     val slug: String,
     val name: String,
@@ -83,6 +92,10 @@ data class ProjectSummary(
     val progress: ProgressInfo? = null,
     @SerialName("detected_agent")
     val detectedAgent: String? = null,
+    @SerialName("agent_adapter")
+    val agentAdapter: String? = null,
+    @SerialName("agent_metrics")
+    val agentMetrics: List<AgentMetric> = emptyList(),
     @SerialName("last_activity_at")
     val lastActivityAt: String? = null,
 ) {
@@ -109,6 +122,10 @@ data class ProjectDetailResponse(
     val progress: ProgressInfo? = null,
     @SerialName("detected_agent")
     val detectedAgent: String? = null,
+    @SerialName("agent_adapter")
+    val agentAdapter: String? = null,
+    @SerialName("agent_metrics")
+    val agentMetrics: List<AgentMetric> = emptyList(),
     val runner: RunnerInfo? = null,
     val bmad: BmadInfo? = null,
     @SerialName("live_events")
@@ -309,5 +326,30 @@ object ProjectState {
         BLOCKED -> "ENGELLENDİ"
         IDLE -> "BOŞTA"
         else -> state.uppercase()
+    }
+}
+
+object AgentAdapterLabels {
+    fun displayName(adapterId: String?, detectedAgent: String?): String? {
+        val cleanDetected = detectedAgent?.trim()?.takeIf { it.isNotEmpty() }
+        val rawId = adapterId?.trim()?.takeIf { it.isNotEmpty() } ?: return cleanDetected
+        return when (rawId.lowercase(Locale.ROOT)) {
+            "claude_code" -> "Claude Code"
+            "antigravity" -> "Antigravity"
+            "codex" -> "Codex"
+            "cline" -> "Cline"
+            "roo_code" -> "Roo Code"
+            "vergil_yaml" -> cleanDetected ?: "Özel Ajan"
+            "generic_cli" -> cleanDetected
+            else -> rawId
+                .split('_', '-', ' ')
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { token ->
+                    token.lowercase(Locale.ROOT).replaceFirstChar { ch ->
+                        ch.titlecase(Locale.ROOT)
+                    }
+                }
+                .takeIf { it.isNotEmpty() }
+        }
     }
 }

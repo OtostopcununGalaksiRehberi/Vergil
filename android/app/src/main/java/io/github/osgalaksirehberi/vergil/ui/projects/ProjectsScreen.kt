@@ -1,6 +1,5 @@
 package io.github.osgalaksirehberi.vergil.ui.projects
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -39,17 +37,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.osgalaksirehberi.vergil.data.model.AgentAdapterLabels
 import io.github.osgalaksirehberi.vergil.data.model.ProjectSummary
 import io.github.osgalaksirehberi.vergil.data.model.QuotaBar
 import io.github.osgalaksirehberi.vergil.data.model.QuotaItem
+import io.github.osgalaksirehberi.vergil.ui.components.AgentMetricInlineStrip
 import io.github.osgalaksirehberi.vergil.ui.components.ConnectionStatusPill
 import io.github.osgalaksirehberi.vergil.ui.components.ObsidianCard
 import io.github.osgalaksirehberi.vergil.ui.components.OfflineBanner
@@ -393,24 +396,12 @@ private fun ProjectRowCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     ProjectStateBadge(state = project.state)
-                    project.detectedAgent?.takeIf { it.isNotBlank() }?.let { agent ->
-                        Surface(
-                            color = VergilColors.CardElevated,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, VergilColors.Border),
-                        ) {
-                            Text(
-                                text = agent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = VergilColors.TextSecondary,
-                                maxLines = 1,
-                            )
-                        }
-                    }
                 }
 
+                val adapterLabel = AgentAdapterLabels.displayName(
+                    adapterId = project.agentAdapter,
+                    detectedAgent = project.detectedAgent,
+                )
                 val progress = project.progress
                 val metaParts = buildList {
                     val activeItem = project.activeStory?.takeIf { it.isNotBlank() }
@@ -430,11 +421,32 @@ private fun ProjectRowCard(
                         add("$branch$dirtySuffix")
                     }
                 }
-                if (metaParts.isNotEmpty()) {
+                if (adapterLabel != null || metaParts.isNotEmpty()) {
+                    val metaLine = buildAnnotatedString {
+                        if (adapterLabel != null) {
+                            withStyle(
+                                SpanStyle(
+                                    color = if (project.isActiveState) VergilColors.Amber else VergilColors.TextPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            ) {
+                                append(adapterLabel)
+                            }
+                            if (metaParts.isNotEmpty()) {
+                                withStyle(SpanStyle(color = VergilColors.TextMuted)) {
+                                    append(" • ")
+                                }
+                            }
+                        }
+                        if (metaParts.isNotEmpty()) {
+                            withStyle(SpanStyle(color = VergilColors.TextSecondary)) {
+                                append(metaParts.joinToString(" • "))
+                            }
+                        }
+                    }
                     Text(
-                        text = metaParts.joinToString(" • "),
+                        text = metaLine,
                         style = MaterialTheme.typography.bodySmall,
-                        color = VergilColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -490,6 +502,14 @@ private fun ProjectRowCard(
                     tint = if (isStarred) VergilColors.StarGold else VergilColors.TextMuted,
                 )
             }
+        }
+
+        if (project.agentMetrics.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            AgentMetricInlineStrip(
+                metrics = project.agentMetrics,
+                maxItems = 3,
+            )
         }
     }
 }
