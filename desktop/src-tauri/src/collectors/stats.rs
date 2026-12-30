@@ -16,6 +16,7 @@ use serde_json::Value as JsonValue;
 use thiserror::Error;
 use walkdir::WalkDir;
 
+use crate::collectors::agent_stats::{AgentStatsCollector, AgentStatsPaths};
 use crate::collectors::deepseek_ledger;
 use crate::collectors::quotas::format_compact_tokens;
 use crate::config::VergilConfig;
@@ -445,19 +446,29 @@ impl OrderedCounter {
     }
 }
 
-/// Collects local Antigravity and DeepSeek token statistics with incremental caching.
+/// Collects local Antigravity, DeepSeek, and multi-agent token statistics with incremental caching.
 pub struct StatsCollector {
     config: Arc<VergilConfig>,
     now_fn: NowFn,
     cache: Mutex<Option<StatsCacheFile>>,
+    agent_collector: AgentStatsCollector,
 }
 
 impl StatsCollector {
     pub fn new(config: Arc<VergilConfig>, now_fn: NowFn) -> Self {
+        Self::with_agent_paths(config, now_fn, AgentStatsPaths::default_system())
+    }
+
+    pub fn with_agent_paths(
+        config: Arc<VergilConfig>,
+        now_fn: NowFn,
+        agent_paths: AgentStatsPaths,
+    ) -> Self {
         Self {
             config,
             now_fn,
             cache: Mutex::new(None),
+            agent_collector: AgentStatsCollector::new(agent_paths),
         }
     }
 
@@ -739,6 +750,9 @@ impl StatsCollector {
             return Err(StatsError::InvalidRange);
         }
 
+        let now_dt = (self.now_fn)();
+        let cutoff = range_cutoff(range_str, now_dt);
+
         let mut cards = Vec::new();
         if self.config.modules.antigravity_stats {
             cards.push(self.collect_antigravity_card(range_str));
@@ -746,9 +760,10 @@ impl StatsCollector {
         if self.config.modules.deepseek_balance {
             cards.push(self.collect_deepseek_card(range_str));
         }
+        cards.extend(self.agent_collector.collect_cards(cutoff));
 
         Ok(StatsResponse {
-            generated_at: (self.now_fn)().to_rfc3339_opts(SecondsFormat::Secs, false),
+            generated_at: now_dt.to_rfc3339_opts(SecondsFormat::Secs, false),
             range: range_str.to_string(),
             note: STATS_NOTE.to_string(),
             cards,
@@ -874,7 +889,11 @@ mod tests {
         cfg.deepseek.usage_ledger_file = ledger;
 
         let now = fixed_now("2026-12-26T21:10:00+03:00");
-        let collector = StatsCollector::new(Arc::new(cfg), Arc::new(move || now));
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            AgentStatsPaths::empty_in(tmp.path()),
+        );
 
         // Invalid range
         assert_eq!(collector.collect_stats("90d"), Err(StatsError::InvalidRange));
@@ -1022,7 +1041,11 @@ mod tests {
         cfg.deepseek.usage_ledger_file = ledger;
 
         let now = fixed_now("2026-12-26T21:10:00+03:00");
-        let collector = StatsCollector::new(Arc::new(cfg), Arc::new(move || now));
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            AgentStatsPaths::empty_in(tmp.path()),
+        );
 
         let card = collector.collect_deepseek_card("7d");
         assert_eq!(card.badge, "$0.05 • Hit %100");
@@ -1053,7 +1076,11 @@ mod tests {
         cfg.antigravity_stats.cache_file = cache_file.clone();
 
         let now = fixed_now("2026-12-26T21:10:00+03:00");
-        let collector = StatsCollector::new(Arc::new(cfg), Arc::new(move || now));
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            AgentStatsPaths::empty_in(tmp.path()),
+        );
 
         // 1. First call populates in-memory cache and writes cache file to disk.
         let c1 = collector.collect_antigravity_card("all");
@@ -1100,7 +1127,11 @@ mod tests {
         cfg.deepseek.usage_ledger_file = ledger.clone();
 
         let now = fixed_now("2026-12-26T21:10:00+03:00");
-        let collector = StatsCollector::new(Arc::new(cfg), Arc::new(move || now));
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            AgentStatsPaths::empty_in(tmp.path()),
+        );
 
         // 1. Missing ledger file -> "Yerel kayıt yok" instead of "$0.00 • Hit %0"
         let missing_card = collector.collect_deepseek_card("all");
@@ -1200,5 +1231,254 @@ mod tests {
         assert_eq!(card_30d.badge, "$0.42 • Hit %72");
         assert_eq!(card_30d.rows[0].value, "deepseek-chat"); // 4500 + 1200 = 5700 > 5000
         assert_eq!(card_30d.rows[4].value, "10.7K");
+    }
+
+    #[test]
+    fn visibility_rule_hides_empty_agents_and_shows_zero_range_when_all_has_data() {
+        let tmp = TempDir::new().unwrap();
+        let mut cfg = VergilConfig::default();
+        cfg.antigravity_stats.roots = vec![tmp.path().join("empty-brain")];
+        cfg.antigravity_stats.cache_file = tmp.path().join("stats-cache.json");
+        cfg.deepseek.usage_ledger_file = tmp.path().join("empty-ledger.jsonl");
+
+        let paths = AgentStatsPaths::empty_in(tmp.path());
+        let now = fixed_now("2026-12-26T12:00:00Z");
+
+        // 1. No agent has data -> only Antigravity + DeepSeek cards appear
+        let empty_collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg.clone()),
+            Arc::new(move || now),
+            paths.clone(),
+        );
+        let empty_resp = empty_collector.collect_stats("all").unwrap();
+        let empty_ids: Vec<&str> = empty_resp.cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(empty_ids, vec!["antigravity", "deepseek_api"]);
+
+        // 2. Populate Claude Code (recent), Codex CLI (only old >30d ago), and Cline (recent with cost).
+        //    Leave OpenCode empty -> OpenCode MUST stay hidden.
+        let claude_dir = paths.claude_projects_root.join("project-demo");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::write(
+            claude_dir.join("sess-1.jsonl"),
+            r#"{"sessionId":"sess-1","requestId":"req-1","timestamp":"2026-12-25T10:00:00Z","message":{"usage":{"input_tokens":1000,"output_tokens":500,"cache_read_input_tokens":3000,"cache_creation_input_tokens":500}}}"#,
+        )
+        .unwrap();
+
+        let codex_dir = paths.codex_sessions_root.join("2026").join("11").join("01");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("rollout-old.jsonl"),
+            r#"{"timestamp":"2026-11-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":4000,"cached_input_tokens":2000,"output_tokens":800,"reasoning_output_tokens":300}}}}"#,
+        )
+        .unwrap();
+
+        let cline_task = paths.cline_vscode_tasks_root.join("task-1");
+        fs::create_dir_all(&cline_task).unwrap();
+        let ts_recent = fixed_now("2026-12-25T10:00:00Z").timestamp_millis();
+        fs::write(
+            cline_task.join("ui_messages.json"),
+            format!(
+                r#"[{{"ts":{ts_recent},"say":"api_req_started","text":"{{\"tokensIn\":1000,\"tokensOut\":500,\"cacheReads\":3000,\"cacheWrites\":500,\"cost\":0.42}}"}}]"#
+            ),
+        )
+        .unwrap();
+
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            paths,
+        );
+
+        // 7d: claude_code, codex (zeroed because "all" has data!), cline visible; opencode hidden
+        let resp_7d = collector.collect_stats("7d").unwrap();
+        let ids_7d: Vec<&str> = resp_7d.cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids_7d,
+            vec!["antigravity", "deepseek_api", "claude_code", "codex", "cline"]
+        );
+
+        // Verify Claude Code card formatting
+        let claude_card = resp_7d.cards.iter().find(|c| c.id == "claude_code").unwrap();
+        assert_eq!(claude_card.title, "CLAUDE CODE");
+        assert!(claude_card.rows.iter().all(|r| r.label != "Maliyet"));
+        let claude_total = claude_card
+            .rows
+            .iter()
+            .find(|r| r.label == "Toplam Token")
+            .unwrap();
+        assert!(claude_total.emphasis);
+        assert_eq!(claude_total.value, "5.0K");
+
+        // Verify Codex 7d zero-state card (exists because "all" has activity)
+        let codex_7d = resp_7d.cards.iter().find(|c| c.id == "codex").unwrap();
+        assert_eq!(codex_7d.badge, "0 oturum • Hit %0");
+        assert_eq!(
+            codex_7d
+                .rows
+                .iter()
+                .find(|r| r.label == "Toplam Token")
+                .unwrap()
+                .value,
+            "0"
+        );
+        assert_eq!(
+            codex_7d
+                .rows
+                .iter()
+                .find(|r| r.label == "Girdi / Çıktı")
+                .unwrap()
+                .value,
+            "0 / 0"
+        );
+
+        // Verify Codex "all" card displays reasoning and non-zero totals
+        let resp_all = collector.collect_stats("all").unwrap();
+        let codex_all = resp_all.cards.iter().find(|c| c.id == "codex").unwrap();
+        assert_eq!(
+            codex_all
+                .rows
+                .iter()
+                .find(|r| r.label == "Reasoning")
+                .unwrap()
+                .value,
+            "300"
+        );
+        assert_eq!(
+            codex_all
+                .rows
+                .iter()
+                .find(|r| r.label == "Toplam Token")
+                .unwrap()
+                .value,
+            "4.8K"
+        );
+
+        // Verify Cline card displays Maliyet when cost > 0
+        let cline_card = resp_7d.cards.iter().find(|c| c.id == "cline").unwrap();
+        assert_eq!(
+            cline_card
+                .rows
+                .iter()
+                .find(|r| r.label == "Maliyet")
+                .unwrap()
+                .value,
+            "$0.42"
+        );
+    }
+
+    #[test]
+    fn all_four_agents_render_in_canonical_order_after_antigravity_and_deepseek() {
+        let tmp = TempDir::new().unwrap();
+        let mut cfg = VergilConfig::default();
+        cfg.antigravity_stats.roots = vec![tmp.path().join("empty-brain")];
+        cfg.antigravity_stats.cache_file = tmp.path().join("stats-cache.json");
+        cfg.deepseek.usage_ledger_file = tmp.path().join("empty-ledger.jsonl");
+
+        let paths = AgentStatsPaths::empty_in(tmp.path());
+        let now = fixed_now("2026-12-26T12:00:00Z");
+        let ts_recent = fixed_now("2026-12-25T10:00:00Z").timestamp_millis();
+
+        // 1. Claude Code
+        let claude_dir = paths.claude_projects_root.join("p1");
+        fs::create_dir_all(&claude_dir).unwrap();
+        fs::write(
+            claude_dir.join("s1.jsonl"),
+            r#"{"sessionId":"s1","requestId":"r1","timestamp":"2026-12-25T10:00:00Z","message":{"usage":{"input_tokens":500,"output_tokens":200,"cache_read_input_tokens":1500,"cache_creation_input_tokens":0}}}"#,
+        )
+        .unwrap();
+
+        // 2. Codex CLI
+        let codex_dir = paths.codex_sessions_root.join("2026").join("12").join("25");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("rollout-1.jsonl"),
+            r#"{"timestamp":"2026-12-25T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2000,"cached_input_tokens":1000,"output_tokens":500}}}}"#,
+        )
+        .unwrap();
+
+        // 3. Cline
+        let cline_task = paths.cline_vscode_tasks_root.join("t1");
+        fs::create_dir_all(&cline_task).unwrap();
+        fs::write(
+            cline_task.join("ui_messages.json"),
+            format!(
+                r#"[{{"ts":{ts_recent},"say":"api_req_started","text":"{{\"tokensIn\":400,\"tokensOut\":100,\"cacheReads\":800,\"cacheWrites\":100,\"cost\":0.12}}"}}]"#
+            ),
+        )
+        .unwrap();
+
+        // 4. OpenCode
+        fs::create_dir_all(paths.opencode_db.parent().unwrap()).unwrap();
+        {
+            let conn = rusqlite::Connection::open(&paths.opencode_db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE session_v2 (
+                    id TEXT PRIMARY KEY,
+                    cost REAL,
+                    tokens_input INTEGER,
+                    tokens_output INTEGER,
+                    tokens_reasoning INTEGER,
+                    tokens_cache_read INTEGER,
+                    tokens_cache_write INTEGER,
+                    time_created INTEGER,
+                    time_updated INTEGER
+                );",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO session_v2 VALUES ('oc-1', 0.35, 1000, 300, 200, 2000, 500, ?1, ?1)",
+                rusqlite::params![ts_recent],
+            )
+            .unwrap();
+        }
+
+        let collector = StatsCollector::with_agent_paths(
+            Arc::new(cfg),
+            Arc::new(move || now),
+            paths,
+        );
+        let resp = collector.collect_stats("7d").unwrap();
+        let ids: Vec<&str> = resp.cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "antigravity",
+                "deepseek_api",
+                "claude_code",
+                "codex",
+                "cline",
+                "opencode"
+            ]
+        );
+
+        let oc_card = resp.cards.iter().find(|c| c.id == "opencode").unwrap();
+        assert_eq!(oc_card.title, "OPENCODE");
+        assert_eq!(
+            oc_card
+                .rows
+                .iter()
+                .find(|r| r.label == "Toplam Token")
+                .unwrap()
+                .value,
+            "4.0K"
+        );
+        assert_eq!(
+            oc_card
+                .rows
+                .iter()
+                .find(|r| r.label == "Maliyet")
+                .unwrap()
+                .value,
+            "$0.35"
+        );
+        assert_eq!(
+            oc_card
+                .rows
+                .iter()
+                .find(|r| r.label == "Oturum")
+                .unwrap()
+                .value,
+            "1"
+        );
     }
 }
