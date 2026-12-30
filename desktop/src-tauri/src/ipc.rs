@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::collectors::projects::{
-    validate_slug_syntax, DiscoveredProject, ProjectCollector, WatchRootSummary,
+    validate_slug_syntax, AccessScope, DiscoveredProject, ProjectCollector, ProjectDetail,
+    StartResponse, StopResponse, WatchRootSummary, MAX_RUNNER_LOG_TAIL_LINES,
 };
 use crate::collectors::stats::{StatsCollector, StatsError, StatsResponse, VALID_RANGES};
 use crate::command_approvals::{
@@ -26,6 +27,7 @@ use crate::command_approvals::{
 use crate::config::{self, ModulesConfig, VergilConfig};
 use crate::p2p::store::{AuthorizedPeer, DEFAULT_PAIR_TOKEN_TTL_SECS};
 use crate::p2p::{P2pManager, P2pStatusSnapshot};
+use crate::service::{self, AppState, OverviewResponse};
 use crate::{autostart, logging, tray};
 
 const DEFAULT_DEEPSEEK_ENV: &str = "DEEPSEEK_API_KEY";
@@ -225,6 +227,16 @@ pub struct ProjectCommandApprovalDto {
     pub sha256: String,
     pub sha256_short: String,
     pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalProjectDetailDto {
+    pub detail: ProjectDetail,
+    pub runner_log_path: Option<String>,
+    pub runner_log_lines: Vec<String>,
+    pub runner_log_updated_at: Option<String>,
+    pub approval_status: Option<String>,
+    pub has_configured_runner: bool,
 }
 
 pub type WatchRootSummaryDto = WatchRootSummary;
@@ -793,6 +805,159 @@ pub async fn pick_watch_folder() -> Result<Option<String>, String> {
     })
     .await
     .map_err(|err| format!("Klasör seçici açılamadı: {err}"))
+}
+
+async fn resolve_shared_app_state(manager: &P2pManager) -> AppState {
+    if let Some(state) = manager.current_app_state().await {
+        return state;
+    }
+    let cfg = config::load_config(None).unwrap_or_default();
+    let fallback = AppState::from_config(cfg);
+    manager.set_app_state(fallback.clone()).await;
+    fallback
+}
+
+/// Collect the shared overview snapshot via `manager`'s live [`AppState`].
+pub async fn get_projects_overview_from_manager(
+    manager: &P2pManager,
+    force_refresh: Option<bool>,
+) -> Result<OverviewResponse, String> {
+    let state = resolve_shared_app_state(manager).await;
+    if force_refresh.unwrap_or(false) {
+        service::collect_overview_response_fresh(&state).await
+    } else {
+        service::collect_overview_response(&state).await
+    }
+}
+
+/// Collect local-scope project detail, bounded `vergil-runner.log` tail, and approval status.
+pub async fn get_project_detail_local_from_manager(
+    manager: &P2pManager,
+    slug: String,
+) -> Result<LocalProjectDetailDto, String> {
+    let state = resolve_shared_app_state(manager).await;
+    let projects = Arc::clone(&state.projects);
+    tokio::task::spawn_blocking(move || {
+        let trimmed = slug.trim();
+        let detail = projects
+            .get_detail_with_scope(trimmed, AccessScope::Local)
+            .map_err(|err| err.detail().to_string())?;
+        let log_tail = projects
+            .read_runner_log_tail(trimmed, MAX_RUNNER_LOG_TAIL_LINES)
+            .map_err(|err| err.detail().to_string())?;
+        let (approval_status, has_configured_runner) = projects
+            .inspect_runner_setup(trimmed)
+            .map_err(|err| err.detail().to_string())?;
+
+        Ok(LocalProjectDetailDto {
+            detail,
+            runner_log_path: log_tail.path,
+            runner_log_lines: log_tail.lines,
+            runner_log_updated_at: log_tail.updated_at,
+            approval_status: approval_status.map(|s| s.as_str().to_string()),
+            has_configured_runner,
+        })
+    })
+    .await
+    .map_err(|err| format!("Proje detayı alınamadı: {err}"))?
+}
+
+/// Start a project locally (enforcing SHA-256 approval / `project_runners`, cwd, STOP.md, cooldown)
+/// and invalidate the shared overview cache on success.
+pub async fn start_project_local_from_manager(
+    manager: &P2pManager,
+    slug: String,
+) -> Result<StartResponse, String> {
+    let state = resolve_shared_app_state(manager).await;
+    let projects = Arc::clone(&state.projects);
+    let resp = tokio::task::spawn_blocking(move || {
+        projects
+            .start_project_with_scope(slug.trim(), AccessScope::Local)
+            .map_err(|err| err.detail().to_string())
+    })
+    .await
+    .map_err(|err| format!("Proje başlatma görevi başarısız oldu: {err}"))??;
+
+    state.invalidate_overview_cache();
+    Ok(resp)
+}
+
+/// Stop a project locally (`graceful`, `cancel_graceful`, or `force` with `confirm_slug` +
+/// PID+start-time verification) and invalidate the shared overview cache on success.
+pub async fn stop_project_local_from_manager(
+    manager: &P2pManager,
+    slug: String,
+    mode: String,
+    confirm_slug: Option<String>,
+) -> Result<StopResponse, String> {
+    let state = resolve_shared_app_state(manager).await;
+    let projects = Arc::clone(&state.projects);
+    let resp = tokio::task::spawn_blocking(move || {
+        projects
+            .stop_project_with_scope(
+                slug.trim(),
+                mode.trim(),
+                confirm_slug.as_deref(),
+                AccessScope::Local,
+            )
+            .map_err(|err| err.detail().to_string())
+    })
+    .await
+    .map_err(|err| format!("Proje durdurma görevi başarısız oldu: {err}"))??;
+
+    state.invalidate_overview_cache();
+    Ok(resp)
+}
+
+/// Local-only IPC command: return the shared project & quota overview snapshot.
+#[tauri::command]
+pub async fn get_projects_overview(
+    force_refresh: Option<bool>,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<OverviewResponse, String> {
+    get_projects_overview_from_manager(&p2p_manager, force_refresh).await
+}
+
+/// Local-only IPC command: return local project detail, bounded `vergil-runner.log` tail,
+/// and `.vergil.yaml` approval status.
+#[tauri::command]
+pub async fn get_project_detail_local(
+    slug: String,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<LocalProjectDetailDto, String> {
+    get_project_detail_local_from_manager(&p2p_manager, slug).await
+}
+
+/// Local-only IPC command: start a project runner locally and invalidate shared overview cache.
+#[tauri::command]
+pub async fn start_project_local(
+    slug: String,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<StartResponse, String> {
+    let resp = start_project_local_from_manager(&p2p_manager, slug).await?;
+    logging::info(format!(
+        "Locally started project '{}' (pid={}, log={})",
+        resp.slug, resp.pid, resp.log_path
+    ));
+    Ok(resp)
+}
+
+/// Local-only IPC command: stop a project runner locally and invalidate shared overview cache.
+#[tauri::command]
+pub async fn stop_project_local(
+    slug: String,
+    mode: String,
+    confirm_slug: Option<String>,
+    p2p_manager: State<'_, Arc<P2pManager>>,
+) -> Result<StopResponse, String> {
+    let resp = stop_project_local_from_manager(&p2p_manager, slug.clone(), mode, confirm_slug).await?;
+    logging::info(format!(
+        "Locally executed stop on project '{}' (mode={}, new_state={})",
+        slug.trim(),
+        resp.mode,
+        resp.new_state
+    ));
+    Ok(resp)
 }
 
 /// IPC command: open `~/.vergil/server.log` in the OS default application.
@@ -1476,5 +1641,109 @@ mod tests {
         assert_eq!(override_summaries.len(), 1);
         assert!(override_summaries[0].direct_project);
         assert_eq!(override_summaries[0].project_names, vec!["single-app"]);
+    }
+
+    #[tokio::test]
+    async fn local_project_ipc_works_offline_reads_log_tail_and_invalidates_shared_cache() {
+        use std::sync::atomic::{AtomicI64, Ordering};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let watch_dir = tmp.path().join("workspace");
+        let proj_dir = watch_dir.join("demo-proj");
+        let ralph_dir = proj_dir.join(".verify").join("ralph");
+        fs::create_dir_all(proj_dir.join(".git")).expect("mkdir .git");
+        fs::create_dir_all(&ralph_dir).expect("mkdir ralph");
+        fs::write(
+            proj_dir.join(".vergil.yaml"),
+            "start_cmd: [\"cargo\", \"check\"]\n",
+        )
+        .expect("write .vergil.yaml");
+        fs::write(
+            ralph_dir.join("vergil-runner.log"),
+            "booting runner\nstep 1 ok\n",
+        )
+        .expect("write runner log");
+
+        let cfg_path = tmp.path().join("config.yaml");
+        let mut cfg = VergilConfig {
+            watch_roots: vec![watch_dir],
+            config_path: Some(cfg_path),
+            ..VergilConfig::default()
+        };
+        cfg.modules.agy_usage = false;
+        cfg.modules.deepseek_balance = false;
+        cfg.modules.antigravity_stats = false;
+        cfg.security.allow_remote_logs = false;
+        cfg.security.allow_remote_start = false;
+        cfg.security.allow_remote_stop = false;
+
+        let tick = Arc::new(AtomicI64::new(0));
+        let tick_ref = Arc::clone(&tick);
+        let base_dt = chrono::DateTime::parse_from_rfc3339("2026-12-30T09:00:00+03:00")
+            .expect("base dt")
+            .with_timezone(&Local);
+        let now_fn = Arc::new(move || {
+            let secs = tick_ref.fetch_add(1, Ordering::SeqCst);
+            base_dt + chrono::Duration::seconds(secs)
+        });
+
+        // Manager without any running P2P server (offline mode) still serves shared AppState.
+        let manager = P2pManager::new();
+        manager
+            .set_app_state(AppState::with_now(cfg, now_fn))
+            .await;
+
+        let overview_1 = get_projects_overview_from_manager(&manager, Some(false))
+            .await
+            .expect("overview 1");
+        assert_eq!(overview_1.projects.len(), 1);
+        assert_eq!(overview_1.projects[0].slug, "demo-proj");
+
+        // Second non-forced overview hits the 2s shared cache.
+        let overview_2 = get_projects_overview_from_manager(&manager, Some(false))
+            .await
+            .expect("overview 2");
+        assert_eq!(overview_2.generated_at, overview_1.generated_at);
+
+        // Local detail includes runner log tail + pending approval status even with remote flags false.
+        let detail_dto = get_project_detail_local_from_manager(&manager, "demo-proj".to_string())
+            .await
+            .expect("local detail");
+        assert_eq!(detail_dto.detail.slug, "demo-proj");
+        assert!(!detail_dto.detail.can_start);
+        assert_eq!(
+            detail_dto.runner_log_path.as_deref(),
+            Some(".verify/ralph/vergil-runner.log")
+        );
+        assert_eq!(
+            detail_dto.runner_log_lines,
+            vec!["booting runner", "step 1 ok"]
+        );
+        assert_eq!(detail_dto.approval_status.as_deref(), Some("pending"));
+        assert!(detail_dto.has_configured_runner);
+
+        // Unapproved start is rejected locally too.
+        let start_err = start_project_local_from_manager(&manager, "demo-proj".to_string())
+            .await
+            .expect_err("unapproved start must fail");
+        assert!(start_err.contains("approval"));
+
+        // Local graceful stop succeeds even with allow_remote_stop=false and invalidates overview cache.
+        let stop_res = stop_project_local_from_manager(
+            &manager,
+            "demo-proj".to_string(),
+            "graceful".to_string(),
+            None,
+        )
+        .await
+        .expect("local graceful stop");
+        assert!(stop_res.ok);
+        assert!(ralph_dir.join("STOP.md").is_file());
+
+        // Cache was invalidated -> next non-forced overview refreshes timestamp.
+        let overview_3 = get_projects_overview_from_manager(&manager, Some(false))
+            .await
+            .expect("overview 3");
+        assert_ne!(overview_3.generated_at, overview_1.generated_at);
     }
 }

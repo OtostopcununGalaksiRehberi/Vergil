@@ -190,6 +190,12 @@ impl P2pServer {
         *guard = new_state;
     }
 
+    /// Return a clone of the currently active [`AppState`].
+    pub fn current_app_state(&self) -> AppState {
+        let guard = self.app_state.read().expect("app state lock poisoned");
+        guard.clone()
+    }
+
     /// Return a clone of the currently active [`VergilConfig`].
     pub fn current_config(&self) -> Arc<VergilConfig> {
         let guard = self.app_state.read().expect("app state lock poisoned");
@@ -260,6 +266,7 @@ pub fn build_pairing_qr_payload(addr: &EndpointAddr, pair_token: String) -> Pair
 #[derive(Default)]
 struct P2pManagerInner {
     active: Option<P2pServer>,
+    app_state: Option<AppState>,
     store: Option<Arc<P2pStore>>,
     relay_mode: Option<RelayMode>,
     server_error: Option<String>,
@@ -281,11 +288,21 @@ impl P2pManager {
         Self {
             inner: Mutex::new(P2pManagerInner {
                 active: None,
+                app_state: None,
                 store: Some(store),
                 relay_mode: None,
                 server_error: None,
             }),
         }
+    }
+
+    /// Store or replace the manager's live [`AppState`] even if the P2P server is offline.
+    pub async fn set_app_state(&self, app_state: AppState) {
+        let mut guard = self.inner.lock().await;
+        if let Some(server) = guard.active.as_ref() {
+            server.update_app_state(app_state.clone());
+        }
+        guard.app_state = Some(app_state);
     }
 
     /// Record a startup/runtime error when no P2P server is running.
@@ -323,6 +340,7 @@ impl P2pManager {
         if let Some(old) = guard.active.take() {
             old.shutdown().await;
         }
+        guard.app_state = Some(app_state.clone());
         guard.store = Some(Arc::clone(&store));
         guard.relay_mode = relay_mode.clone();
         guard.server_error = None;
@@ -352,6 +370,7 @@ impl P2pManager {
         let new_state = AppState::from_config(cfg);
         let snapshot = {
             let mut guard = self.inner.lock().await;
+            guard.app_state = Some(new_state.clone());
             if let Some(server) = guard.active.as_ref() {
                 server.update_app_state(new_state);
                 guard.server_error = None;
@@ -415,6 +434,16 @@ impl P2pManager {
         };
         let _ = store.revoke_peer(peer_id)?;
         Ok(store.authorized_peers())
+    }
+
+    /// Return the live shared [`AppState`] even if the P2P endpoint is offline.
+    pub async fn current_app_state(&self) -> Option<AppState> {
+        let guard = self.inner.lock().await;
+        guard
+            .active
+            .as_ref()
+            .map(P2pServer::current_app_state)
+            .or_else(|| guard.app_state.clone())
     }
 
     /// Return the active [`VergilConfig`] held by the running P2P server, if any.
@@ -723,7 +752,10 @@ async fn dispatch_authorized_request(
         RpcRequest::StartProject { slug } => {
             let projects = Arc::clone(&state.projects);
             match tokio::task::spawn_blocking(move || projects.execute_start(&slug)).await {
-                Ok(Ok(resp)) => serialize_json_response(&resp),
+                Ok(Ok(resp)) => {
+                    state.invalidate_overview_cache();
+                    serialize_json_response(&resp)
+                }
                 Ok(Err(err)) => RpcResponse::Error {
                     code: err.error_code().to_string(),
                     message: err.detail().to_string(),
@@ -745,7 +777,10 @@ async fn dispatch_authorized_request(
             })
             .await
             {
-                Ok(Ok(resp)) => serialize_json_response(&resp),
+                Ok(Ok(resp)) => {
+                    state.invalidate_overview_cache();
+                    serialize_json_response(&resp)
+                }
                 Ok(Err(err)) => RpcResponse::Error {
                     code: err.error_code().to_string(),
                     message: err.detail().to_string(),

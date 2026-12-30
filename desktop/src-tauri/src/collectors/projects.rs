@@ -43,8 +43,25 @@ pub const RUNNER_LOG_REL_PATH: &str = ".verify/ralph/vergil-runner.log";
 pub const MANAGED_RUNNER_REL_PATH: &str = ".vergil/managed-runner.json";
 pub const MANAGED_RUNNER_LOG_REL_PATH: &str = ".vergil/vergil-runner.log";
 pub const WATCH_ROOT_SUMMARY_NAME_LIMIT: usize = 5;
+pub const MAX_RUNNER_LOG_TAIL_BYTES: u64 = 32 * 1024;
+pub const MAX_RUNNER_LOG_TAIL_LINES: usize = 120;
 const MAX_RUN_TAIL_BYTES: u64 = 1024 * 1024;
 static MANAGED_RUNNER_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Access scope distinguishing remote P2P callers from the local Desktop UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessScope {
+    Remote,
+    Local,
+}
+
+/// Bounded tail of a project's `vergil-runner.log` file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RunnerLogTail {
+    pub path: Option<String>,
+    pub lines: Vec<String>,
+    pub updated_at: Option<String>,
+}
 
 const BMAD_COMMON_PATHS: &[&str] = &[
     "sprint-status.yaml",
@@ -2146,6 +2163,7 @@ impl ProjectCollector {
         progress: Option<&ProgressInfo>,
         git: Option<&GitInfo>,
         now: DateTime<Local>,
+        allow_logs: bool,
     ) -> Option<AgentSnapshot> {
         let ctx = AdapterContext {
             project_dir: &proj.path,
@@ -2156,7 +2174,7 @@ impl ProjectCollector {
             progress,
             git,
             now,
-            allow_remote_logs: self.config.security.allow_remote_logs,
+            allow_remote_logs: allow_logs,
             claude_projects_dir: self.adapter_external_dirs.claude_projects_dir.clone(),
             codex_sessions_dir: self.adapter_external_dirs.codex_sessions_dir.clone(),
             vscode_global_storage_dir: self
@@ -2884,6 +2902,7 @@ impl ProjectCollector {
                 progress.as_ref(),
                 git_data.as_ref(),
                 now_dt,
+                self.config.security.allow_remote_logs,
             );
 
             let mut detected_agent = runtime.detected_agent;
@@ -2943,14 +2962,160 @@ impl ProjectCollector {
         results
     }
 
-    /// Build payload for `GET /api/v1/projects/{slug}`.
+    /// Inspect a project's runner configuration and `.vergil.yaml` SHA-256 approval status.
+    pub fn inspect_runner_setup(
+        &self,
+        slug: &str,
+    ) -> Result<(Option<ApprovalStatus>, bool), ProjectError> {
+        let proj = self.resolve_project(slug)?;
+        let has_config_runner = self.config.project_runners.contains_key(&proj.slug);
+        let approval_status = parse_vergil_yaml_runner(&proj.path).map(|spec| {
+            self.resolve_approval_store_path()
+                .and_then(|path| CommandApprovalStore::load(path).ok())
+                .map(|store| store.evaluate(&proj.slug, &proj.path, &spec))
+                .unwrap_or(ApprovalStatus::Pending)
+        });
+        let has_configured_runner = has_config_runner || approval_status.is_some();
+        Ok((approval_status, has_configured_runner))
+    }
+
+    /// Read a bounded tail (max 32 KiB, max 120 lines, UTF-8 lossy) of the project's
+    /// `.verify/ralph/vergil-runner.log` or `.vergil/vergil-runner.log` (picking whichever
+    /// exists and has the newer mtime). Returns an empty tail without error if absent.
+    pub fn read_runner_log_tail(
+        &self,
+        slug: &str,
+        max_lines: usize,
+    ) -> Result<RunnerLogTail, ProjectError> {
+        use std::io::{Seek, SeekFrom};
+
+        let proj = self.resolve_project(slug)?;
+        let resolved_proj = resolve_non_strict(&proj.path);
+        let resolved_root = resolve_non_strict(&proj.root);
+
+        let candidates = [
+            (
+                resolved_proj
+                    .join(".verify")
+                    .join("ralph")
+                    .join("vergil-runner.log"),
+                RUNNER_LOG_REL_PATH,
+            ),
+            (
+                resolved_proj.join(".vergil").join("vergil-runner.log"),
+                MANAGED_RUNNER_LOG_REL_PATH,
+            ),
+        ];
+
+        let mut chosen: Option<(PathBuf, &'static str, i128)> = None;
+        for (candidate_path, rel_path) in candidates {
+            if !candidate_path.is_file() {
+                continue;
+            }
+            if !(is_within_root(&candidate_path, &resolved_proj)
+                && is_within_root(&candidate_path, &resolved_root))
+            {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(&candidate_path) else {
+                continue;
+            };
+            let mtime_ns = metadata_mtime_nanos(&meta);
+            if chosen
+                .as_ref()
+                .is_none_or(|(_, _, best_mtime)| mtime_ns > *best_mtime)
+            {
+                chosen = Some((candidate_path, rel_path, mtime_ns));
+            }
+        }
+
+        let Some((log_path, rel_path, mtime_ns)) = chosen else {
+            return Ok(RunnerLogTail::default());
+        };
+
+        let updated_at = nanos_to_local_dt(mtime_ns).map(format_iso_seconds);
+        let line_limit = max_lines.min(MAX_RUNNER_LOG_TAIL_LINES);
+        if line_limit == 0 {
+            return Ok(RunnerLogTail {
+                path: Some(rel_path.to_string()),
+                lines: Vec::new(),
+                updated_at,
+            });
+        }
+
+        let Ok(mut file) = fs::File::open(&log_path) else {
+            return Ok(RunnerLogTail::default());
+        };
+        let Ok(meta) = file.metadata() else {
+            return Ok(RunnerLogTail::default());
+        };
+        let file_len = meta.len();
+        let truncated = file_len > MAX_RUNNER_LOG_TAIL_BYTES;
+        let to_read = if truncated {
+            if file
+                .seek(SeekFrom::Start(file_len - MAX_RUNNER_LOG_TAIL_BYTES))
+                .is_err()
+            {
+                return Ok(RunnerLogTail::default());
+            }
+            MAX_RUNNER_LOG_TAIL_BYTES
+        } else {
+            file_len
+        };
+
+        let mut buf = Vec::with_capacity(to_read as usize);
+        if file.take(to_read).read_to_end(&mut buf).is_err() {
+            return Ok(RunnerLogTail::default());
+        }
+
+        let lossy = String::from_utf8_lossy(&buf);
+        let slice = if truncated {
+            match lossy.find('\n') {
+                Some(pos) => &lossy[pos + 1..],
+                None => lossy.as_ref(),
+            }
+        } else {
+            lossy.strip_prefix('\u{feff}').unwrap_or(lossy.as_ref())
+        };
+
+        let mut lines: Vec<String> = slice.lines().map(ToString::to_string).collect();
+        if lines.len() > line_limit {
+            lines = lines.split_off(lines.len() - line_limit);
+        }
+
+        Ok(RunnerLogTail {
+            path: Some(rel_path.to_string()),
+            lines,
+            updated_at,
+        })
+    }
+
+    /// Build payload for `GET /api/v1/projects/{slug}` (remote P2P scope).
     pub fn get_detail(&self, slug: &str) -> Result<ProjectDetail, ProjectError> {
+        self.get_detail_with_scope(slug, AccessScope::Remote)
+    }
+
+    /// Build detailed project payload under the given [`AccessScope`].
+    ///
+    /// When `scope == AccessScope::Local`, remote access toggles (`allow_remote_logs`,
+    /// `allow_remote_stop`, `allow_remote_start`) do not block the local desktop user,
+    /// while all safety gates (`.vergil.yaml` SHA-256 approval, `cwd` root boundary,
+    /// `STOP.md` protection, cooldown, and PID+start-time verification) remain mandatory.
+    pub fn get_detail_with_scope(
+        &self,
+        slug: &str,
+        scope: AccessScope,
+    ) -> Result<ProjectDetail, ProjectError> {
         let proj = self.resolve_project(slug)?;
         let snapshot = (self.process_snapshot_fn)();
         let now_dt = (self.now_fn)();
         let git_data = self.collect_git(&proj);
         let bmad_data = self.collect_bmad(&proj);
         let runtime = self.resolve_runtime(&proj, &snapshot);
+
+        let allow_logs = scope == AccessScope::Local || self.config.security.allow_remote_logs;
+        let allow_stop = scope == AccessScope::Local || self.config.security.allow_remote_stop;
+        let allow_start = scope == AccessScope::Local || self.config.security.allow_remote_start;
 
         let active_story = runtime.runner.as_ref().and_then(|r| r.active_story.clone());
         let progress = resolve_progress(&proj.path, bmad_data.as_ref(), active_story.as_deref());
@@ -2963,6 +3128,7 @@ impl ProjectCollector {
             progress.as_ref(),
             git_data.as_ref(),
             now_dt,
+            allow_logs,
         );
 
         let mut detected_agent = runtime.detected_agent;
@@ -2999,25 +3165,20 @@ impl ProjectCollector {
         let has_ralph = proj.ralph_dir.as_ref().is_some_and(|p| p.is_dir());
         let (stop_exists, stop_remote, _) = inspect_stop_md(&proj.path.join(".verify").join("ralph"));
         let has_non_vergil_stop = stop_exists && !stop_remote;
-        let allow_remote_logs = self.config.security.allow_remote_logs;
-        let allow_remote_stop = self.config.security.allow_remote_stop;
 
         let has_start_runner = matches!(
             self.resolve_start_candidate(&proj),
             StartRunnerResolution::Ready { .. }
         );
-        let can_start = self.config.security.allow_remote_start
-            && has_start_runner
-            && !pid_alive
-            && !has_non_vergil_stop;
-        let can_soft_stop = allow_remote_stop
+        let can_start = allow_start && has_start_runner && !pid_alive && !has_non_vergil_stop;
+        let can_soft_stop = allow_stop
             && has_ralph
             && !stop_exists
             && (pid_alive || matches!(state.as_str(), "RUNNING" | "QUOTA_WAIT" | "ACTIVE"));
-        let can_cancel_soft_stop = allow_remote_stop && has_ralph && stop_exists && stop_remote;
-        let can_hard_stop = allow_remote_stop && pid_alive;
+        let can_cancel_soft_stop = allow_stop && has_ralph && stop_exists && stop_remote;
+        let can_hard_stop = allow_stop && pid_alive;
 
-        let live_events = if allow_remote_logs {
+        let live_events = if allow_logs {
             if !runtime.live_events.is_empty() {
                 runtime.live_events
             } else {
@@ -3035,7 +3196,7 @@ impl ProjectCollector {
             name: proj.name.clone(),
             tier: proj.tier().to_string(),
             state,
-            allow_remote_stop,
+            allow_remote_stop: self.config.security.allow_remote_stop,
             can_start,
             can_soft_stop,
             can_cancel_soft_stop,
@@ -3051,11 +3212,20 @@ impl ProjectCollector {
         })
     }
 
-    /// Launch a strictly whitelisted project runner detached without accepting any HTTP body.
+    /// Launch a strictly whitelisted project runner detached (remote P2P scope).
     pub fn execute_start(&self, slug: &str) -> Result<StartResponse, ProjectError> {
+        self.start_project_with_scope(slug, AccessScope::Remote)
+    }
+
+    /// Launch a strictly whitelisted project runner detached under the given [`AccessScope`].
+    pub fn start_project_with_scope(
+        &self,
+        slug: &str,
+        scope: AccessScope,
+    ) -> Result<StartResponse, ProjectError> {
         validate_slug_syntax(slug)?;
 
-        if !self.config.security.allow_remote_start {
+        if scope == AccessScope::Remote && !self.config.security.allow_remote_start {
             return Err(ProjectError::action(
                 403,
                 "remote_start_disabled",
@@ -3226,14 +3396,25 @@ impl ProjectCollector {
         })
     }
 
-    /// Execute `graceful` / `cancel_graceful` / `force` stop action safely.
+    /// Execute `graceful` / `cancel_graceful` / `force` stop action safely (remote P2P scope).
     pub fn execute_stop(
         &self,
         slug: &str,
         mode: &str,
         confirm_slug: Option<&str>,
     ) -> Result<StopResponse, ProjectError> {
-        if !self.config.security.allow_remote_stop {
+        self.stop_project_with_scope(slug, mode, confirm_slug, AccessScope::Remote)
+    }
+
+    /// Execute `graceful` / `cancel_graceful` / `force` stop action safely under [`AccessScope`].
+    pub fn stop_project_with_scope(
+        &self,
+        slug: &str,
+        mode: &str,
+        confirm_slug: Option<&str>,
+        scope: AccessScope,
+    ) -> Result<StopResponse, ProjectError> {
+        if scope == AccessScope::Remote && !self.config.security.allow_remote_stop {
             return Err(ProjectError::action(
                 403,
                 "remote_stop_disabled",
@@ -5326,5 +5507,239 @@ stop_cmd:
             .map(|p| p.slug)
             .collect();
         assert_eq!(slugs_2, vec!["demo-app", "other-app"]);
+    }
+
+    #[test]
+    fn access_scope_local_bypasses_remote_flags_but_enforces_approval_and_safety_gates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let watch = tmp.path().join("workspace");
+        let approval_path = tmp.path().join("approved_commands.json");
+
+        // Project 1: approved .vergil.yaml + ralph live events
+        let approved_dir = watch.join("approved-proj");
+        let approved_ralph = approved_dir.join(".verify").join("ralph");
+        fs::create_dir_all(approved_ralph.join("runs")).unwrap();
+        fs::write(
+            approved_dir.join(".vergil.yaml"),
+            "start_cmd: [\"cargo\", \"test\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            approved_ralph.join("runs").join("run-01.jsonl"),
+            "{\"timestamp\":\"2026-12-30T08:00:00+03:00\",\"kind\":\"step\",\"text\":\"Running build\"}\n",
+        )
+        .unwrap();
+
+        let spec = parse_vergil_yaml_runner(&approved_dir).expect("valid yaml spec");
+        let mut store = CommandApprovalStore::load(&approval_path).expect("load store");
+        store
+            .approve("approved-proj", &approved_dir, &spec, &spec.sha256)
+            .expect("approve");
+
+        // Project 2: unapproved .vergil.yaml
+        let unapproved_dir = watch.join("unapproved-proj");
+        fs::create_dir_all(unapproved_dir.join(".git")).unwrap();
+        fs::write(
+            unapproved_dir.join(".vergil.yaml"),
+            "start_cmd: [\"cargo\", \"check\"]\n",
+        )
+        .unwrap();
+
+        // Project 3: configured in config.project_runners
+        let runner_dir = watch.join("runner-proj");
+        fs::create_dir_all(runner_dir.join(".git")).unwrap();
+
+        // Remote access completely disabled!
+        let mut cfg = base_config(vec![watch]);
+        cfg.security.allow_remote_logs = false;
+        cfg.security.allow_remote_start = false;
+        cfg.security.allow_remote_stop = false;
+        cfg.project_runners.insert(
+            "runner-proj".to_string(),
+            ProjectRunnerConfig {
+                command: vec!["demo-runner".to_string()],
+                cwd: None,
+            },
+        );
+
+        let now = fixed_now("2026-12-30T08:30:00+03:00");
+        let start_ts = now.timestamp() as f64 - 30.0;
+        let alive_flag = Arc::new(Mutex::new(false));
+        let alive_ref = Arc::clone(&alive_flag);
+        let inspector: ProcessInspector = Arc::new(move |pid| {
+            if pid == 44100 && *alive_ref.lock().unwrap() {
+                Some(ProcessProbe {
+                    running: true,
+                    is_zombie: false,
+                    create_time_secs: start_ts,
+                })
+            } else {
+                None
+            }
+        });
+
+        let killed = Arc::new(Mutex::new(Vec::<u32>::new()));
+        let killed_ref = Arc::clone(&killed);
+        let alive_kill_ref = Arc::clone(&alive_flag);
+        let kill_fn: KillFn = Arc::new(move |pid| {
+            killed_ref.lock().unwrap().push(pid);
+            *alive_kill_ref.lock().unwrap() = false;
+            Ok(())
+        });
+
+        let clock = Arc::new(Mutex::new(100.0));
+        let collector = make_collector(
+            cfg,
+            Arc::clone(&clock),
+            now,
+            inspector,
+            noop_git(),
+            kill_fn,
+            noop_spawn(44100),
+        )
+        .with_approval_store_path(approval_path);
+
+        // Remote scope is blocked for logs, start, and stop
+        let remote_detail = collector
+            .get_detail_with_scope("approved-proj", AccessScope::Remote)
+            .unwrap();
+        assert!(remote_detail.live_events.is_empty());
+        assert!(!remote_detail.can_start);
+        assert!(!remote_detail.can_soft_stop);
+        assert!(!remote_detail.can_hard_stop);
+        assert_eq!(
+            collector
+                .start_project_with_scope("approved-proj", AccessScope::Remote)
+                .unwrap_err()
+                .error_code(),
+            "remote_start_disabled"
+        );
+        assert_eq!(
+            collector
+                .start_project_with_scope("runner-proj", AccessScope::Remote)
+                .unwrap_err()
+                .error_code(),
+            "remote_start_disabled"
+        );
+        assert_eq!(
+            collector
+                .stop_project_with_scope("approved-proj", "graceful", None, AccessScope::Remote)
+                .unwrap_err()
+                .error_code(),
+            "remote_stop_disabled"
+        );
+
+        // Local scope can read logs and start approved .vergil.yaml + project_runners
+        let local_detail = collector
+            .get_detail_with_scope("approved-proj", AccessScope::Local)
+            .unwrap();
+        assert_eq!(local_detail.live_events.len(), 1);
+        assert!(local_detail.can_start);
+
+        let started_approved = collector
+            .start_project_with_scope("approved-proj", AccessScope::Local)
+            .expect("approved .vergil.yaml should start locally");
+        assert!(started_approved.ok);
+        assert_eq!(started_approved.pid, 44100);
+
+        let started_runner = collector
+            .start_project_with_scope("runner-proj", AccessScope::Local)
+            .expect("project_runners entry should start locally");
+        assert!(started_runner.ok);
+
+        // Unapproved .vergil.yaml MUST remain strictly rejected in Local scope too!
+        let unapproved_detail = collector
+            .get_detail_with_scope("unapproved-proj", AccessScope::Local)
+            .unwrap();
+        assert!(!unapproved_detail.can_start);
+        let unapproved_err = collector
+            .start_project_with_scope("unapproved-proj", AccessScope::Local)
+            .expect_err("unapproved .vergil.yaml must be blocked even locally");
+        assert_eq!(unapproved_err.status_code(), 403);
+        assert_eq!(unapproved_err.error_code(), "command_not_approved");
+
+        // Local stop works when remote stop is disabled, still enforcing confirm_slug & PID verification
+        *alive_flag.lock().unwrap() = true;
+        fs::write(
+            approved_ralph.join("watch-state.json"),
+            format!(r#"{{"pid":44100,"pid_started_at":{start_ts}}}"#),
+        )
+        .unwrap();
+        let bad_confirm = collector
+            .stop_project_with_scope("approved-proj", "force", Some("wrong"), AccessScope::Local)
+            .expect_err("force stop still requires confirm_slug locally");
+        assert_eq!(bad_confirm.error_code(), "confirm_slug_mismatch");
+
+        let force_ok = collector
+            .stop_project_with_scope(
+                "approved-proj",
+                "force",
+                Some("approved-proj"),
+                AccessScope::Local,
+            )
+            .expect("local force stop should succeed with matching slug and verified PID");
+        assert!(force_ok.ok);
+        assert_eq!(*killed.lock().unwrap(), vec![44100]);
+    }
+
+    #[test]
+    fn read_runner_log_tail_handles_missing_caps_lines_bounds_32kib_and_picks_newer_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let watch = tmp.path().join("workspace");
+        let proj = watch.join("log-proj");
+        let ralph_dir = proj.join(".verify").join("ralph");
+        let vergil_dir = proj.join(".vergil");
+        fs::create_dir_all(&ralph_dir).unwrap();
+        fs::create_dir_all(&vergil_dir).unwrap();
+
+        let cfg = base_config(vec![watch]);
+        let collector = make_collector(
+            cfg,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-30T08:30:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+
+        // 1. Neither log file exists -> empty list, no error
+        let empty = collector.read_runner_log_tail("log-proj", 80).unwrap();
+        assert!(empty.path.is_none());
+        assert!(empty.lines.is_empty());
+        assert!(empty.updated_at.is_none());
+
+        // 2. Write > 32 KiB + invalid UTF-8 bytes + 200 lines into .vergil/vergil-runner.log
+        let mut big_bytes = Vec::new();
+        for idx in 1..=600 {
+            big_bytes.extend_from_slice(
+                format!("line-{idx:04} {}\n", "a".repeat(80)).as_bytes(),
+            );
+        }
+        big_bytes.extend_from_slice(b"lossy-\xff\xfe-tail\n");
+        let managed_log = vergil_dir.join("vergil-runner.log");
+        fs::write(&managed_log, &big_bytes).unwrap();
+        assert!(fs::metadata(&managed_log).unwrap().len() > MAX_RUNNER_LOG_TAIL_BYTES);
+
+        // Hard-capped at MAX_RUNNER_LOG_TAIL_LINES (120) even when requesting 500
+        let tail_120 = collector.read_runner_log_tail("log-proj", 500).unwrap();
+        assert_eq!(tail_120.path.as_deref(), Some(MANAGED_RUNNER_LOG_REL_PATH));
+        assert!(tail_120.updated_at.is_some());
+        assert_eq!(tail_120.lines.len(), MAX_RUNNER_LOG_TAIL_LINES);
+        assert!(tail_120.lines.last().unwrap().contains("lossy-"));
+
+        // Smaller max_lines respected
+        let tail_5 = collector.read_runner_log_tail("log-proj", 5).unwrap();
+        assert_eq!(tail_5.lines.len(), 5);
+        assert!(tail_5.lines[3].starts_with("line-0600 "));
+        assert!(tail_5.lines[4].contains("lossy-"));
+
+        // 3. Create newer .verify/ralph/vergil-runner.log -> preferred over older .vergil log
+        thread::sleep(Duration::from_millis(25));
+        let ralph_log = ralph_dir.join("vergil-runner.log");
+        fs::write(&ralph_log, "ralph-line-1\nralph-line-2\n").unwrap();
+        let newer_tail = collector.read_runner_log_tail("log-proj", 50).unwrap();
+        assert_eq!(newer_tail.path.as_deref(), Some(RUNNER_LOG_REL_PATH));
+        assert_eq!(newer_tail.lines, vec!["ralph-line-1", "ralph-line-2"]);
     }
 }

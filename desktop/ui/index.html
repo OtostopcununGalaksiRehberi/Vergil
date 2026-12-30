@@ -54,6 +54,22 @@
 
           <button
             type="button"
+            id="tab-btn-projects"
+            class="rail-nav-item"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-projects"
+            data-tab="projects"
+          >
+            <svg class="rail-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" aria-hidden="true">
+              <path d="M2.5 4.75a1.25 1.25 0 0 1 1.25-1.25h3.5l1.5 1.75h5.5a1.25 1.25 0 0 1 1.25 1.25v6.75a1.25 1.25 0 0 1-1.25 1.25h-10.5a1.25 1.25 0 0 1-1.25-1.25V4.75Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+              <path d="M5.75 9.5h6.5M5.75 11.75h4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+            <span>Projeler</span>
+          </button>
+
+          <button
+            type="button"
             id="tab-btn-stats"
             class="rail-nav-item"
             role="tab"
@@ -275,7 +291,221 @@
             </div>
           </section>
 
-          <!-- SEKME 2: İSTATİSTİKLER -->
+          <!-- SEKME 2: PROJELER (Master-Detail ~38% / ~62%) -->
+          <section
+            id="panel-projects"
+            class="tab-panel hidden"
+            role="tabpanel"
+            aria-labelledby="tab-btn-projects"
+          >
+            <div class="projects-layout">
+              <!-- SOL SÜTUN (~38%): PROJE LİSTESİ -->
+              <section class="projects-list-pane" aria-labelledby="heading-projects-list">
+                <div class="section-head">
+                  <div class="section-title-row">
+                    <h2 id="heading-projects-list" class="section-label">Projeler</h2>
+                    <span id="projects-count" class="section-count mono">0</span>
+                  </div>
+                  <span id="projects-live-indicator" class="projects-live-tag">Hazır</span>
+                </div>
+
+                <div
+                  id="projects-error-banner"
+                  class="alert alert-error projects-alert hidden"
+                  role="alert"
+                >
+                  <strong class="alert-title">Hata:</strong>
+                  <span id="projects-error-text" class="alert-body"></span>
+                </div>
+
+                <div id="projects-empty" class="empty-state-block hidden">
+                  <p class="empty-line">
+                    İzlenen klasörlerde proje bulunamadı. İzleme klasörü eklemek için
+                    <strong>Bağlantı &amp; QR</strong> sekmesinden klasör seçebilirsiniz.
+                  </p>
+                  <div class="empty-inline-action">
+                    <button
+                      type="button"
+                      id="btn-projects-go-setup"
+                      class="btn btn-outline btn-sm"
+                    >
+                      Klasör Seçmeye Git
+                    </button>
+                  </div>
+                </div>
+
+                <ul
+                  id="projects-list"
+                  class="flat-list projects-list hidden"
+                  aria-label="İzlenen projeler"
+                ></ul>
+              </section>
+
+              <!-- SAĞ SÜTUN (~62%): CANLI PROJE DETAYI & LOG KONSOLU -->
+              <section class="projects-detail-pane" aria-label="Proje Detayı ve Canlı Konsol">
+                <div id="project-detail-empty" class="project-detail-placeholder">
+                  <p class="empty-line">
+                    Canlı durum, kontrol ve runner loglarını görmek için soldan bir proje seçin.
+                  </p>
+                </div>
+
+                <div id="project-detail-surface" class="project-detail-surface hidden">
+                  <header class="project-detail-head">
+                    <div class="project-detail-title-group">
+                      <h2 id="project-detail-name" class="project-detail-name">—</h2>
+                      <span id="project-detail-state-badge" class="project-state-badge is-muted">
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span id="project-detail-state-text">Boşta</span>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      id="btn-project-detail-refresh"
+                      class="btn btn-ghost btn-xs"
+                    >
+                      Yenile
+                    </button>
+                  </header>
+
+                  <div id="project-detail-meta" class="project-detail-meta"></div>
+
+                  <div
+                    id="project-approval-strip"
+                    class="project-approval-strip hidden"
+                    role="status"
+                  >
+                    <span class="approval-notice-dot" aria-hidden="true"></span>
+                    <span id="project-approval-text" class="approval-notice-text"></span>
+                    <button
+                      type="button"
+                      id="btn-project-go-approve"
+                      class="btn btn-amber btn-xs"
+                    >
+                      Ayarlar → Onayla
+                    </button>
+                  </div>
+
+                  <div class="project-control-section">
+                    <div class="project-control-bar">
+                      <button
+                        type="button"
+                        id="btn-proj-start"
+                        class="btn btn-amber btn-sm hidden"
+                      >
+                        Başlat
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-proj-soft-stop"
+                        class="btn btn-outline btn-sm hidden"
+                      >
+                        Nazik Durdur
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-proj-cancel-stop"
+                        class="btn btn-outline btn-sm hidden"
+                      >
+                        Durdurmayı İptal Et
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-proj-hard-stop"
+                        class="btn btn-danger-outline btn-sm hidden"
+                      >
+                        Anında Durdur
+                      </button>
+                      <span id="project-control-hint" class="project-control-hint hidden"></span>
+                    </div>
+
+                    <div
+                      id="project-force-confirm"
+                      class="project-force-confirm hidden"
+                      role="alert"
+                    >
+                      <span id="project-force-confirm-text" class="project-force-confirm-text"></span>
+                      <div class="project-force-confirm-actions">
+                        <button
+                          type="button"
+                          id="btn-proj-force-cancel"
+                          class="btn btn-ghost btn-xs"
+                        >
+                          Vazgeç
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-proj-force-confirm"
+                          class="btn btn-danger-outline btn-xs"
+                        >
+                          Evet, Anında Durdur
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div id="project-metrics-block" class="project-metrics-block hidden">
+                    <div id="project-progress-row" class="project-progress-row hidden">
+                      <div class="project-progress-head">
+                        <span id="project-progress-label" class="project-progress-label">İlerleme</span>
+                        <span id="project-progress-ratio" class="project-progress-ratio mono">0/0</span>
+                      </div>
+                      <div class="project-progress-track" aria-hidden="true">
+                        <div id="project-progress-fill" class="project-progress-fill"></div>
+                      </div>
+                    </div>
+
+                    <dl id="project-metrics-list" class="project-metrics-grid hidden"></dl>
+                  </div>
+
+                  <div class="project-console-block">
+                    <div class="project-console-head">
+                      <div class="console-tab-group" role="tablist" aria-label="Konsol Görünümü">
+                        <button
+                          type="button"
+                          id="btn-console-tab-log"
+                          class="console-tab-btn is-active"
+                          role="tab"
+                          aria-selected="true"
+                          data-console-tab="runner-log"
+                        >
+                          Runner Logu
+                        </button>
+                        <button
+                          type="button"
+                          id="btn-console-tab-events"
+                          class="console-tab-btn"
+                          role="tab"
+                          aria-selected="false"
+                          data-console-tab="live-events"
+                        >
+                          Canlı Olaylar
+                        </button>
+                      </div>
+                      <code id="project-console-meta" class="project-console-meta mono"></code>
+                    </div>
+
+                    <div class="console-viewport" aria-live="off">
+                      <div id="project-runner-log-view" class="console-pane">
+                        <p id="project-runner-log-empty" class="console-empty">
+                          Runner log dosyası bulunamadı.
+                        </p>
+                        <pre id="project-runner-log-pre" class="console-log-pre mono hidden"></pre>
+                      </div>
+
+                      <div id="project-live-events-view" class="console-pane hidden">
+                        <p id="project-live-events-empty" class="console-empty">
+                          Canlı olay kaydı yok.
+                        </p>
+                        <ul id="project-live-events-list" class="console-events-list hidden"></ul>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- SEKME 3: İSTATİSTİKLER -->
           <section
             id="panel-stats"
             class="tab-panel hidden"

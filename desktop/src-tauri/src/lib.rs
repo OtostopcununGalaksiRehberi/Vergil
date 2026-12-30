@@ -39,6 +39,10 @@ pub fn run() {
             ipc::list_project_command_approvals,
             ipc::approve_project_command,
             ipc::revoke_project_command,
+            ipc::get_projects_overview,
+            ipc::get_project_detail_local,
+            ipc::start_project_local,
+            ipc::stop_project_local,
         ])
         .setup(|app| {
             let (initial_cfg, config_path_opt, open_setup_window) =
@@ -77,7 +81,12 @@ pub fn run() {
                     let err_msg = format!("P2P kimlik deposu başlatılamadı: {err}");
                     logging::error(&err_msg);
                     let p2p_manager = Arc::new(P2pManager::new());
-                    tauri::async_runtime::block_on(p2p_manager.set_error(err_msg.clone()));
+                    tauri::async_runtime::block_on(async {
+                        p2p_manager
+                            .set_app_state(AppState::from_config(initial_cfg))
+                            .await;
+                        p2p_manager.set_error(err_msg.clone()).await;
+                    });
                     app.manage(Arc::clone(&p2p_manager));
                     tray::setup_tray_with_error(app, false, Some(&err_msg))?;
                 }

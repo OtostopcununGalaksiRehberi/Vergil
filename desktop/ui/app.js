@@ -17,6 +17,7 @@
 
   const VALID_STATS_RANGES = new Set(["7d", "30d", "all"]);
   const DEFAULT_QR_TTL_SECS = 120;
+  const PROJECTS_POLL_INTERVAL_MS = 4000;
   const AGENT_PROMPT_BUTTON_LABEL = "Ajan Kurulum Promptunu Kopyala";
   const AGENT_SETUP_PROMPT = [
     "Create a concise .vergil.yaml file in this project root for Vergil v3 monitoring (optional; passive detection already works).",
@@ -48,6 +49,16 @@
     statsError: null,
     statsLoaded: false,
     statsRequestId: 0,
+    projects: [],
+    projectsLoaded: false,
+    projectsError: null,
+    selectedProjectSlug: null,
+    selectedProjectDetail: null,
+    projectConsoleTab: "runner-log",
+    forceConfirmSlug: null,
+    projectsPollTimer: null,
+    projectsOverviewReqId: 0,
+    projectDetailReqId: 0,
     toastTimer: null,
     busy: {
       refreshAll: false,
@@ -57,6 +68,8 @@
       issueQr: false,
       stats: false,
       commandApprovals: false,
+      projectsPoll: false,
+      projectAction: false,
     },
     revokingPeers: new Set(),
     approvingSlugs: new Set(),
@@ -332,15 +345,22 @@
         ? "settings"
         : tabName === "stats"
           ? "stats"
-          : "setup";
+          : tabName === "projects"
+            ? "projects"
+            : "setup";
 
     const isSetup = state.activeTab === "setup";
+    const isProjects = state.activeTab === "projects";
     const isStats = state.activeTab === "stats";
     const isSettings = state.activeTab === "settings";
 
     els.tabBtnSetup.classList.toggle("is-active", isSetup);
     els.tabBtnSetup.setAttribute("aria-selected", String(isSetup));
     els.panelSetup.classList.toggle("hidden", !isSetup);
+
+    els.tabBtnProjects.classList.toggle("is-active", isProjects);
+    els.tabBtnProjects.setAttribute("aria-selected", String(isProjects));
+    els.panelProjects.classList.toggle("hidden", !isProjects);
 
     els.tabBtnStats.classList.toggle("is-active", isStats);
     els.tabBtnStats.setAttribute("aria-selected", String(isStats));
@@ -349,6 +369,14 @@
     els.tabBtnSettings.classList.toggle("is-active", isSettings);
     els.tabBtnSettings.setAttribute("aria-selected", String(isSettings));
     els.panelSettings.classList.toggle("hidden", !isSettings);
+
+    if (isProjects) {
+      renderProjectsView();
+      refreshProjectsView({ forceOverview: false, silent: false });
+      syncProjectsPolling();
+    } else {
+      stopProjectsPolling();
+    }
 
     if (isStats) {
       renderStats();
@@ -1583,6 +1611,658 @@
     }
   }
 
+  function formatProjectState(rawState) {
+    const code = String(rawState || "IDLE").trim().toUpperCase();
+    switch (code) {
+      case "RUNNING":
+        return { label: "Çalışıyor", tone: "is-green" };
+      case "ACTIVE":
+        return { label: "Aktif", tone: "is-green" };
+      case "QUOTA_WAIT":
+        return { label: "Kota Bekliyor", tone: "is-amber" };
+      case "STOPPING":
+        return { label: "Durduruluyor", tone: "is-amber" };
+      case "BLOCKED":
+        return { label: "Engelli", tone: "is-red" };
+      default:
+        return { label: "Boşta", tone: "is-muted" };
+    }
+  }
+
+  function formatProgressRatio(item) {
+    if (
+      item &&
+      item.progress &&
+      typeof item.progress.total === "number" &&
+      item.progress.total > 0
+    ) {
+      return String(item.progress.done || 0) + "/" + String(item.progress.total);
+    }
+    if (
+      item &&
+      typeof item.bmad_total === "number" &&
+      item.bmad_total > 0
+    ) {
+      return String(item.bmad_done || 0) + "/" + String(item.bmad_total);
+    }
+    return "";
+  }
+
+  function isProjectsPollingEligible() {
+    return (
+      state.activeTab === "projects" &&
+      document.visibilityState === "visible" &&
+      !document.hidden
+    );
+  }
+
+  function stopProjectsPolling() {
+    if (state.projectsPollTimer) {
+      clearInterval(state.projectsPollTimer);
+      state.projectsPollTimer = null;
+    }
+    renderProjectsLiveIndicator();
+  }
+
+  function syncProjectsPolling() {
+    if (!isProjectsPollingEligible()) {
+      stopProjectsPolling();
+      return;
+    }
+    if (!state.projectsPollTimer) {
+      state.projectsPollTimer = setInterval(function () {
+        if (!isProjectsPollingEligible()) {
+          stopProjectsPolling();
+          return;
+        }
+        if (state.busy.projectsPoll || state.busy.projectAction) {
+          return;
+        }
+        refreshProjectsView({ forceOverview: false, silent: true });
+      }, PROJECTS_POLL_INTERVAL_MS);
+    }
+    renderProjectsLiveIndicator();
+  }
+
+  function renderProjectsLiveIndicator() {
+    if (!els.projectsLiveIndicator) return;
+    if (state.busy.projectsPoll) {
+      els.projectsLiveIndicator.className = "projects-live-tag is-busy";
+      els.projectsLiveIndicator.textContent = "Güncelleniyor…";
+      return;
+    }
+    if (state.projectsPollTimer && isProjectsPollingEligible()) {
+      els.projectsLiveIndicator.className = "projects-live-tag is-live";
+      els.projectsLiveIndicator.textContent = "Canlı (4 sn)";
+      return;
+    }
+    els.projectsLiveIndicator.className = "projects-live-tag";
+    els.projectsLiveIndicator.textContent = "Beklemede";
+  }
+
+  function renderProjectsList() {
+    const list = Array.isArray(state.projects) ? state.projects : [];
+    els.projectsCount.textContent = String(list.length);
+    els.projectsList.replaceChildren();
+
+    if (state.projectsError) {
+      els.projectsErrorText.textContent = state.projectsError;
+      els.projectsErrorBanner.classList.remove("hidden");
+    } else {
+      els.projectsErrorText.textContent = "";
+      els.projectsErrorBanner.classList.add("hidden");
+    }
+
+    if (list.length === 0) {
+      els.projectsEmpty.classList.toggle("hidden", !state.projectsLoaded && !state.projectsError);
+      els.projectsList.classList.add("hidden");
+      return;
+    }
+
+    els.projectsEmpty.classList.add("hidden");
+    els.projectsList.classList.remove("hidden");
+
+    list.forEach(function (proj) {
+      const slug = String(proj && proj.slug ? proj.slug : "").trim();
+      const name = String(proj && proj.name ? proj.name : "").trim() || slug;
+      const stateInfo = formatProjectState(proj && proj.state);
+      const isSelected = slug === state.selectedProjectSlug;
+
+      const li = document.createElement("li");
+      li.className = "project-list-item";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = isSelected ? "project-row-btn is-selected" : "project-row-btn";
+      btn.setAttribute("aria-pressed", String(isSelected));
+      btn.addEventListener("click", function () {
+        selectProject(slug);
+      });
+
+      const topRow = document.createElement("div");
+      topRow.className = "project-row-top";
+
+      const titleWrap = document.createElement("span");
+      titleWrap.className = "project-row-title-wrap";
+
+      const dot = document.createElement("span");
+      dot.className = "status-dot " + stateInfo.tone;
+      dot.setAttribute("aria-hidden", "true");
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "project-row-name";
+      nameEl.textContent = name;
+      nameEl.title = name;
+
+      titleWrap.appendChild(dot);
+      titleWrap.appendChild(nameEl);
+
+      const stateEl = document.createElement("span");
+      stateEl.className = "project-row-state " + stateInfo.tone;
+      stateEl.textContent = stateInfo.label;
+
+      topRow.appendChild(titleWrap);
+      topRow.appendChild(stateEl);
+
+      const subRow = document.createElement("div");
+      subRow.className = "project-row-sub";
+
+      const summaryParts = [];
+      const agentLabel =
+        (proj && proj.detected_agent) ||
+        (proj && proj.agent_adapter) ||
+        (proj && proj.tier) ||
+        "";
+      if (String(agentLabel).trim()) {
+        summaryParts.push(String(agentLabel).trim());
+      }
+      if (proj && typeof proj.branch === "string" && proj.branch.trim()) {
+        summaryParts.push(proj.branch.trim());
+      }
+
+      const summaryEl = document.createElement("span");
+      summaryEl.className = "project-row-summary mono";
+      summaryEl.textContent = summaryParts.join(" • ") || "yerel";
+      subRow.appendChild(summaryEl);
+
+      const progressText = formatProgressRatio(proj);
+      if (progressText) {
+        const progEl = document.createElement("span");
+        progEl.className = "project-row-progress mono";
+        progEl.textContent = progressText;
+        subRow.appendChild(progEl);
+      }
+
+      btn.appendChild(topRow);
+      btn.appendChild(subRow);
+      li.appendChild(btn);
+      els.projectsList.appendChild(li);
+    });
+  }
+
+  function renderProjectConsoleTabs() {
+    const isLog = state.projectConsoleTab !== "live-events";
+    els.btnConsoleTabLog.classList.toggle("is-active", isLog);
+    els.btnConsoleTabLog.setAttribute("aria-selected", String(isLog));
+    els.btnConsoleTabEvents.classList.toggle("is-active", !isLog);
+    els.btnConsoleTabEvents.setAttribute("aria-selected", String(!isLog));
+
+    els.projectRunnerLogView.classList.toggle("hidden", !isLog);
+    els.projectLiveEventsView.classList.toggle("hidden", isLog);
+
+    const dto = state.selectedProjectDetail;
+    if (!dto) {
+      els.projectConsoleMeta.textContent = "";
+      return;
+    }
+
+    if (isLog) {
+      const logPath =
+        typeof dto.runner_log_path === "string" ? dto.runner_log_path.trim() : "";
+      const updated =
+        typeof dto.runner_log_updated_at === "string"
+          ? formatGeneratedAt(dto.runner_log_updated_at)
+          : "";
+      if (logPath && updated) {
+        els.projectConsoleMeta.textContent = logPath + " • " + updated;
+      } else if (logPath) {
+        els.projectConsoleMeta.textContent = logPath;
+      } else {
+        els.projectConsoleMeta.textContent = "vergil-runner.log yok";
+      }
+    } else {
+      const count =
+        dto.detail && Array.isArray(dto.detail.live_events)
+          ? dto.detail.live_events.length
+          : 0;
+      els.projectConsoleMeta.textContent = String(count) + " olay";
+    }
+  }
+
+  function renderProjectDetail() {
+    const dto = state.selectedProjectDetail;
+    const slug = state.selectedProjectSlug;
+
+    if (!slug || !dto || !dto.detail) {
+      els.projectDetailEmpty.classList.remove("hidden");
+      els.projectDetailSurface.classList.add("hidden");
+      return;
+    }
+
+    const detail = dto.detail;
+    els.projectDetailEmpty.classList.add("hidden");
+    els.projectDetailSurface.classList.remove("hidden");
+
+    // 1. Header
+    els.projectDetailName.textContent = detail.name || detail.slug;
+    const stateInfo = formatProjectState(detail.state);
+    els.projectDetailStateBadge.className = "project-state-badge " + stateInfo.tone;
+    els.projectDetailStateText.textContent = stateInfo.label;
+    els.btnProjectDetailRefresh.disabled =
+      state.busy.projectsPoll || state.busy.projectAction;
+
+    // 2. Meta items (adapter/agent, live PID, git branch + dirty, active story)
+    els.projectDetailMeta.replaceChildren();
+    const metaItems = [];
+    const agentName =
+      (detail.detected_agent && String(detail.detected_agent).trim()) ||
+      (detail.agent_adapter && String(detail.agent_adapter).trim()) ||
+      (detail.tier && String(detail.tier).trim());
+    if (agentName) {
+      metaItems.push({ label: "Ajan", value: agentName, mono: false });
+    }
+    if (detail.runner && detail.runner.pid_alive && detail.runner.pid) {
+      metaItems.push({
+        label: "PID",
+        value: String(detail.runner.pid),
+        mono: true,
+      });
+    }
+    if (detail.git && detail.git.branch) {
+      const dirty = Number(detail.git.dirty_count) || 0;
+      const gitVal =
+        dirty > 0
+          ? detail.git.branch + " (+" + String(dirty) + " değişiklik)"
+          : detail.git.branch + " (temiz)";
+      metaItems.push({ label: "Dal", value: gitVal, mono: true });
+    }
+    if (detail.runner && detail.runner.active_story) {
+      metaItems.push({
+        label: "Görev",
+        value: String(detail.runner.active_story),
+        mono: true,
+      });
+    }
+
+    metaItems.forEach(function (entry) {
+      const wrap = document.createElement("span");
+      wrap.className = "project-meta-item";
+
+      const lbl = document.createElement("span");
+      lbl.className = "project-meta-label";
+      lbl.textContent = entry.label + ":";
+
+      const val = document.createElement("span");
+      val.className = entry.mono ? "project-meta-val mono" : "project-meta-val";
+      val.textContent = entry.value;
+
+      wrap.appendChild(lbl);
+      wrap.appendChild(val);
+      els.projectDetailMeta.appendChild(wrap);
+    });
+
+    // 3. Pending / Changed .vergil.yaml approval notice
+    const approvalStatus =
+      typeof dto.approval_status === "string" ? dto.approval_status.trim() : "";
+    if (approvalStatus === "pending" || approvalStatus === "changed") {
+      els.projectApprovalText.textContent =
+        approvalStatus === "changed"
+          ? ".vergil.yaml başlatma komutu değişti; yerel veya uzaktan başlatmak için yeniden onaylayın."
+          : ".vergil.yaml başlatma komutu onay bekliyor.";
+      els.projectApprovalStrip.classList.remove("hidden");
+    } else {
+      els.projectApprovalText.textContent = "";
+      els.projectApprovalStrip.classList.add("hidden");
+    }
+
+    // 4. Control bar
+    const actionBusy = state.busy.projectAction;
+    const canStart = Boolean(detail.can_start);
+    const canSoftStop = Boolean(detail.can_soft_stop);
+    const canCancelSoftStop = Boolean(detail.can_cancel_soft_stop);
+    const canHardStop = Boolean(detail.can_hard_stop);
+
+    els.btnProjStart.classList.toggle("hidden", !canStart);
+    els.btnProjStart.disabled = actionBusy || !canStart;
+
+    els.btnProjSoftStop.classList.toggle("hidden", !canSoftStop);
+    els.btnProjSoftStop.disabled = actionBusy || !canSoftStop;
+
+    els.btnProjCancelStop.classList.toggle("hidden", !canCancelSoftStop);
+    els.btnProjCancelStop.disabled = actionBusy || !canCancelSoftStop;
+
+    els.btnProjHardStop.classList.toggle("hidden", !canHardStop);
+    els.btnProjHardStop.disabled = actionBusy || !canHardStop;
+
+    const anyAction = canStart || canSoftStop || canCancelSoftStop || canHardStop;
+    if (!anyAction) {
+      els.projectControlHint.classList.remove("hidden");
+      if (approvalStatus === "pending" || approvalStatus === "changed") {
+        els.projectControlHint.textContent =
+          "Başlatmak için yukarıdan komut onayını tamamlayın.";
+      } else if (!dto.has_configured_runner) {
+        els.projectControlHint.textContent =
+          "Bu proje için yapılandırılmış bir başlatıcı yok.";
+      } else if (
+        detail.runner &&
+        detail.runner.stop_md_exists &&
+        !detail.runner.stop_md_remote
+      ) {
+        els.projectControlHint.textContent =
+          "Manuel STOP.md dosyası başlatmayı engelliyor.";
+      } else {
+        els.projectControlHint.textContent = "Şu an kullanılabilir aksiyon yok.";
+      }
+    } else {
+      els.projectControlHint.classList.add("hidden");
+      els.projectControlHint.textContent = "";
+    }
+
+    // Inline force-stop confirmation bar
+    if (!canHardStop || state.forceConfirmSlug !== detail.slug) {
+      state.forceConfirmSlug = null;
+      els.projectForceConfirm.classList.add("hidden");
+    } else {
+      const pidSuffix =
+        detail.runner && detail.runner.pid
+          ? " (PID " + String(detail.runner.pid) + ")"
+          : "";
+      els.projectForceConfirmText.textContent =
+        "'" +
+        detail.slug +
+        "' sürecini" +
+        pidSuffix +
+        " anında sonlandırmak istediğinizden emin misiniz?";
+      els.btnProjForceConfirm.disabled = actionBusy;
+      els.btnProjForceCancel.disabled = actionBusy;
+      els.projectForceConfirm.classList.remove("hidden");
+    }
+
+    // 5. Agent metrics (max 4) & progress bar
+    const progress = detail.progress;
+    const hasProgress =
+      progress && typeof progress.total === "number" && progress.total > 0;
+    if (hasProgress) {
+      const done = Math.max(0, Number(progress.done) || 0);
+      const total = Math.max(1, Number(progress.total) || 1);
+      const pct = Math.min(100, Math.round((done / total) * 100));
+      els.projectProgressLabel.textContent =
+        (progress.label && String(progress.label).trim()) || "İlerleme";
+      els.projectProgressRatio.textContent =
+        String(done) + "/" + String(total) + " (" + String(pct) + "%)";
+      els.projectProgressFill.style.width = String(pct) + "%";
+      els.projectProgressRow.classList.remove("hidden");
+    } else {
+      els.projectProgressRow.classList.add("hidden");
+      els.projectProgressFill.style.width = "0%";
+    }
+
+    const metrics = Array.isArray(detail.agent_metrics)
+      ? detail.agent_metrics.slice(0, 4)
+      : [];
+    els.projectMetricsList.replaceChildren();
+    if (metrics.length > 0) {
+      metrics.forEach(function (metric) {
+        const item = document.createElement("div");
+        item.className = "project-metric-item";
+
+        const dt = document.createElement("dt");
+        dt.className = "project-metric-label";
+        dt.textContent =
+          metric && metric.label ? String(metric.label) : "Metrik";
+
+        const dd = document.createElement("dd");
+        const tone =
+          metric && typeof metric.tone === "string" ? metric.tone.trim() : "";
+        const toneClass =
+          tone === "ok" ||
+          tone === "warn" ||
+          tone === "danger" ||
+          tone === "accent" ||
+          tone === "muted"
+            ? " tone-" + tone
+            : "";
+        dd.className = "project-metric-value mono" + toneClass;
+        dd.textContent =
+          metric && metric.value !== undefined && metric.value !== null
+            ? String(metric.value)
+            : "—";
+
+        item.appendChild(dt);
+        item.appendChild(dd);
+        els.projectMetricsList.appendChild(item);
+      });
+      els.projectMetricsList.classList.remove("hidden");
+    } else {
+      els.projectMetricsList.classList.add("hidden");
+    }
+
+    els.projectMetricsBlock.classList.toggle(
+      "hidden",
+      !hasProgress && metrics.length === 0
+    );
+
+    // 6. Console: Runner Logu + Canlı Olaylar
+    const logLines = Array.isArray(dto.runner_log_lines)
+      ? dto.runner_log_lines
+      : [];
+    if (logLines.length > 0) {
+      els.projectRunnerLogEmpty.classList.add("hidden");
+      els.projectRunnerLogPre.classList.remove("hidden");
+      els.projectRunnerLogPre.textContent = logLines.join("\n");
+    } else {
+      els.projectRunnerLogPre.textContent = "";
+      els.projectRunnerLogPre.classList.add("hidden");
+      els.projectRunnerLogEmpty.textContent = dto.runner_log_path
+        ? "Runner log dosyası boş."
+        : "Runner log dosyası bulunamadı.";
+      els.projectRunnerLogEmpty.classList.remove("hidden");
+    }
+
+    const events = Array.isArray(detail.live_events) ? detail.live_events : [];
+    els.projectLiveEventsList.replaceChildren();
+    if (events.length > 0) {
+      els.projectLiveEventsEmpty.classList.add("hidden");
+      els.projectLiveEventsList.classList.remove("hidden");
+      events.forEach(function (ev) {
+        const li = document.createElement("li");
+        li.className = "console-event-row mono";
+
+        const timeEl = document.createElement("span");
+        timeEl.className = "console-event-time";
+        timeEl.textContent = ev && ev.time ? String(ev.time) : "--:--";
+
+        const kindRaw = ev && ev.kind ? String(ev.kind).trim() : "event";
+        const kindEl = document.createElement("span");
+        const kindCls =
+          kindRaw === "error"
+            ? " is-error"
+            : kindRaw === "tool"
+              ? " is-tool"
+              : "";
+        kindEl.className = "console-event-kind" + kindCls;
+        kindEl.textContent = "[" + kindRaw + "]";
+
+        const textEl = document.createElement("span");
+        textEl.className = "console-event-text";
+        textEl.textContent = ev && ev.text ? String(ev.text) : "";
+
+        li.appendChild(timeEl);
+        li.appendChild(kindEl);
+        li.appendChild(textEl);
+        els.projectLiveEventsList.appendChild(li);
+      });
+    } else {
+      els.projectLiveEventsList.classList.add("hidden");
+      els.projectLiveEventsEmpty.classList.remove("hidden");
+    }
+
+    renderProjectConsoleTabs();
+  }
+
+  function renderProjectsView() {
+    renderProjectsLiveIndicator();
+    renderProjectsList();
+    renderProjectDetail();
+  }
+
+  async function selectProject(slug) {
+    if (!slug || slug === state.selectedProjectSlug) return;
+    state.selectedProjectSlug = slug;
+    state.forceConfirmSlug = null;
+    state.selectedProjectDetail = null;
+    renderProjectsView();
+    await fetchSelectedProjectDetail(slug, false);
+  }
+
+  async function fetchSelectedProjectDetail(slug, silent) {
+    if (!slug) {
+      state.selectedProjectDetail = null;
+      renderProjectDetail();
+      return;
+    }
+    const reqId = ++state.projectDetailReqId;
+    try {
+      const dto = await invokeIpc("get_project_detail_local", { slug: slug });
+      if (
+        reqId !== state.projectDetailReqId ||
+        slug !== state.selectedProjectSlug
+      ) {
+        return;
+      }
+      state.selectedProjectDetail = dto;
+      renderProjectDetail();
+    } catch (err) {
+      if (reqId !== state.projectDetailReqId) {
+        return;
+      }
+      if (!silent) {
+        showToast(formatError(err), "error");
+      }
+    }
+  }
+
+  async function refreshProjectsView(options) {
+    const opts = options || {};
+    const forceOverview = Boolean(opts.forceOverview);
+    const silent = Boolean(opts.silent);
+    const reqId = ++state.projectsOverviewReqId;
+
+    state.busy.projectsPoll = true;
+    renderProjectsLiveIndicator();
+
+    try {
+      const overview = await invokeIpc("get_projects_overview", {
+        forceRefresh: forceOverview,
+      });
+      if (reqId !== state.projectsOverviewReqId) {
+        return;
+      }
+      const nextProjects =
+        overview && Array.isArray(overview.projects) ? overview.projects : [];
+      state.projects = nextProjects;
+      state.projectsLoaded = true;
+      state.projectsError = null;
+
+      // Preserve current selection if still present; otherwise auto-select first project.
+      const stillExists = nextProjects.some(function (p) {
+        return p && p.slug === state.selectedProjectSlug;
+      });
+      if (!stillExists) {
+        state.selectedProjectSlug =
+          nextProjects.length > 0 && nextProjects[0].slug
+            ? nextProjects[0].slug
+            : null;
+        state.selectedProjectDetail = null;
+        state.forceConfirmSlug = null;
+      }
+
+      renderProjectsList();
+
+      if (state.selectedProjectSlug) {
+        await fetchSelectedProjectDetail(state.selectedProjectSlug, silent);
+      } else {
+        renderProjectDetail();
+      }
+    } catch (err) {
+      if (reqId !== state.projectsOverviewReqId) {
+        return;
+      }
+      const msg = formatError(err);
+      state.projectsError = msg;
+      renderProjectsList();
+      if (!silent) {
+        showToast(msg, "error");
+      }
+    } finally {
+      if (reqId === state.projectsOverviewReqId) {
+        state.busy.projectsPoll = false;
+        renderProjectsView();
+      }
+    }
+  }
+
+  async function handleStartProjectLocal() {
+    const slug = state.selectedProjectSlug;
+    if (!slug || state.busy.projectAction) return;
+    state.busy.projectAction = true;
+    state.forceConfirmSlug = null;
+    renderProjectDetail();
+
+    try {
+      const resp = await invokeIpc("start_project_local", { slug: slug });
+      showToast(
+        "'" + slug + "' başlatıldı (PID " + String(resp && resp.pid ? resp.pid : "?") + ").",
+        "success"
+      );
+      await refreshProjectsView({ forceOverview: true, silent: true });
+    } catch (err) {
+      showToast(formatError(err), "error");
+    } finally {
+      state.busy.projectAction = false;
+      renderProjectDetail();
+    }
+  }
+
+  async function handleStopProjectLocal(mode, confirmSlug) {
+    const slug = state.selectedProjectSlug;
+    if (!slug || state.busy.projectAction) return;
+    state.busy.projectAction = true;
+    renderProjectDetail();
+
+    try {
+      const resp = await invokeIpc("stop_project_local", {
+        slug: slug,
+        mode: mode,
+        confirmSlug: confirmSlug || null,
+      });
+      state.forceConfirmSlug = null;
+      const msg =
+        mode === "graceful"
+          ? "'" + slug + "' için nazik durdurma istendi."
+          : mode === "cancel_graceful"
+            ? "'" + slug + "' nazik durdurma iptal edildi."
+            : "'" + slug + "' süreci anında sonlandırıldı.";
+      showToast(resp && resp.detail ? msg : msg, "success");
+      await refreshProjectsView({ forceOverview: true, silent: true });
+    } catch (err) {
+      showToast(formatError(err), "error");
+    } finally {
+      state.busy.projectAction = false;
+      renderProjectDetail();
+    }
+  }
+
   async function refreshAll(isInitial) {
     if (state.busy.refreshAll) return;
     state.busy.refreshAll = true;
@@ -1596,6 +2276,9 @@
         refreshCommandApprovals(true),
         refreshWatchRootSummaries({ silent: true }),
       ];
+      if (!isInitial && state.activeTab === "projects") {
+        tasks.push(refreshProjectsView({ forceOverview: true, silent: false }));
+      }
       if (!isInitial && state.activeTab === "stats") {
         tasks.push(refreshStats(state.statsRange));
       }
@@ -1638,11 +2321,62 @@
     els.btnToastClose = document.getElementById("btn-toast-close");
 
     els.tabBtnSetup = document.getElementById("tab-btn-setup");
+    els.tabBtnProjects = document.getElementById("tab-btn-projects");
     els.tabBtnStats = document.getElementById("tab-btn-stats");
     els.tabBtnSettings = document.getElementById("tab-btn-settings");
     els.panelSetup = document.getElementById("panel-setup");
+    els.panelProjects = document.getElementById("panel-projects");
     els.panelStats = document.getElementById("panel-stats");
     els.panelSettings = document.getElementById("panel-settings");
+
+    // Projeler
+    els.projectsCount = document.getElementById("projects-count");
+    els.projectsLiveIndicator = document.getElementById("projects-live-indicator");
+    els.projectsErrorBanner = document.getElementById("projects-error-banner");
+    els.projectsErrorText = document.getElementById("projects-error-text");
+    els.projectsEmpty = document.getElementById("projects-empty");
+    els.btnProjectsGoSetup = document.getElementById("btn-projects-go-setup");
+    els.projectsList = document.getElementById("projects-list");
+
+    els.projectDetailEmpty = document.getElementById("project-detail-empty");
+    els.projectDetailSurface = document.getElementById("project-detail-surface");
+    els.projectDetailName = document.getElementById("project-detail-name");
+    els.projectDetailStateBadge = document.getElementById("project-detail-state-badge");
+    els.projectDetailStateText = document.getElementById("project-detail-state-text");
+    els.btnProjectDetailRefresh = document.getElementById("btn-project-detail-refresh");
+    els.projectDetailMeta = document.getElementById("project-detail-meta");
+
+    els.projectApprovalStrip = document.getElementById("project-approval-strip");
+    els.projectApprovalText = document.getElementById("project-approval-text");
+    els.btnProjectGoApprove = document.getElementById("btn-project-go-approve");
+
+    els.btnProjStart = document.getElementById("btn-proj-start");
+    els.btnProjSoftStop = document.getElementById("btn-proj-soft-stop");
+    els.btnProjCancelStop = document.getElementById("btn-proj-cancel-stop");
+    els.btnProjHardStop = document.getElementById("btn-proj-hard-stop");
+    els.projectControlHint = document.getElementById("project-control-hint");
+
+    els.projectForceConfirm = document.getElementById("project-force-confirm");
+    els.projectForceConfirmText = document.getElementById("project-force-confirm-text");
+    els.btnProjForceCancel = document.getElementById("btn-proj-force-cancel");
+    els.btnProjForceConfirm = document.getElementById("btn-proj-force-confirm");
+
+    els.projectMetricsBlock = document.getElementById("project-metrics-block");
+    els.projectProgressRow = document.getElementById("project-progress-row");
+    els.projectProgressLabel = document.getElementById("project-progress-label");
+    els.projectProgressRatio = document.getElementById("project-progress-ratio");
+    els.projectProgressFill = document.getElementById("project-progress-fill");
+    els.projectMetricsList = document.getElementById("project-metrics-list");
+
+    els.btnConsoleTabLog = document.getElementById("btn-console-tab-log");
+    els.btnConsoleTabEvents = document.getElementById("btn-console-tab-events");
+    els.projectConsoleMeta = document.getElementById("project-console-meta");
+    els.projectRunnerLogView = document.getElementById("project-runner-log-view");
+    els.projectRunnerLogEmpty = document.getElementById("project-runner-log-empty");
+    els.projectRunnerLogPre = document.getElementById("project-runner-log-pre");
+    els.projectLiveEventsView = document.getElementById("project-live-events-view");
+    els.projectLiveEventsEmpty = document.getElementById("project-live-events-empty");
+    els.projectLiveEventsList = document.getElementById("project-live-events-list");
 
     // Bağlantı & QR
     els.pendingApprovalsStrip = document.getElementById("pending-approvals-strip");
@@ -1672,6 +2406,72 @@
     els.p2pQrCountdownValue = document.getElementById("p2p-qr-countdown-value");
     els.p2pQrProgressBar = document.getElementById("p2p-qr-progress-bar");
     els.p2pQrExpiredView = document.getElementById("p2p-qr-expired-view");
+
+    // Projeler
+    els.btnProjectsGoSetup.addEventListener("click", function () {
+      switchTab("setup");
+    });
+    els.btnProjectDetailRefresh.addEventListener("click", function () {
+      refreshProjectsView({ forceOverview: true, silent: false });
+    });
+    els.btnProjectGoApprove.addEventListener("click", function () {
+      switchTab("settings");
+      if (els.settingsApprovalsSection) {
+        els.settingsApprovalsSection.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    });
+    els.btnProjStart.addEventListener("click", handleStartProjectLocal);
+    els.btnProjSoftStop.addEventListener("click", function () {
+      handleStopProjectLocal("graceful", null);
+    });
+    els.btnProjCancelStop.addEventListener("click", function () {
+      handleStopProjectLocal("cancel_graceful", null);
+    });
+    els.btnProjHardStop.addEventListener("click", function () {
+      if (!state.selectedProjectSlug) return;
+      state.forceConfirmSlug = state.selectedProjectSlug;
+      renderProjectDetail();
+    });
+    els.btnProjForceCancel.addEventListener("click", function () {
+      state.forceConfirmSlug = null;
+      renderProjectDetail();
+    });
+    els.btnProjForceConfirm.addEventListener("click", function () {
+      if (!state.selectedProjectSlug) return;
+      handleStopProjectLocal("force", state.selectedProjectSlug);
+    });
+    els.btnConsoleTabLog.addEventListener("click", function () {
+      state.projectConsoleTab = "runner-log";
+      renderProjectConsoleTabs();
+    });
+    els.btnConsoleTabEvents.addEventListener("click", function () {
+      state.projectConsoleTab = "live-events";
+      renderProjectConsoleTabs();
+    });
+
+    // Zero idle background polling: pause immediately when window hides/blurs to hidden
+    document.addEventListener("visibilitychange", function () {
+      if (isProjectsPollingEligible()) {
+        refreshProjectsView({ forceOverview: false, silent: true });
+        syncProjectsPolling();
+      } else {
+        stopProjectsPolling();
+      }
+    });
+    window.addEventListener("blur", function () {
+      if (document.visibilityState !== "visible" || document.hidden) {
+        stopProjectsPolling();
+      }
+    });
+    window.addEventListener("pagehide", stopProjectsPolling);
+    window.addEventListener("focus", function () {
+      if (isProjectsPollingEligible()) {
+        syncProjectsPolling();
+      }
+    });
 
     // İstatistikler
     els.statsRangeButtons = Array.from(
@@ -1735,6 +2535,9 @@
     els.tabBtnSetup.addEventListener("click", function () {
       switchTab("setup");
     });
+    els.tabBtnProjects.addEventListener("click", function () {
+      switchTab("projects");
+    });
     els.tabBtnStats.addEventListener("click", function () {
       switchTab("stats");
     });
@@ -1743,6 +2546,7 @@
     });
     const tabEntries = [
       { name: "setup", btn: els.tabBtnSetup },
+      { name: "projects", btn: els.tabBtnProjects },
       { name: "stats", btn: els.tabBtnStats },
       { name: "settings", btn: els.tabBtnSettings },
     ];
@@ -1787,6 +2591,72 @@
       btn.addEventListener("click", function () {
         handleCopyAgentSetupPrompt(btn);
       });
+    });
+
+    // Projeler
+    els.btnProjectsGoSetup.addEventListener("click", function () {
+      switchTab("setup");
+    });
+    els.btnProjectDetailRefresh.addEventListener("click", function () {
+      refreshProjectsView({ forceOverview: true, silent: false });
+    });
+    els.btnProjectGoApprove.addEventListener("click", function () {
+      switchTab("settings");
+      if (els.settingsApprovalsSection) {
+        els.settingsApprovalsSection.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    });
+    els.btnProjStart.addEventListener("click", handleStartProjectLocal);
+    els.btnProjSoftStop.addEventListener("click", function () {
+      handleStopProjectLocal("graceful", null);
+    });
+    els.btnProjCancelStop.addEventListener("click", function () {
+      handleStopProjectLocal("cancel_graceful", null);
+    });
+    els.btnProjHardStop.addEventListener("click", function () {
+      if (!state.selectedProjectSlug) return;
+      state.forceConfirmSlug = state.selectedProjectSlug;
+      renderProjectDetail();
+    });
+    els.btnProjForceCancel.addEventListener("click", function () {
+      state.forceConfirmSlug = null;
+      renderProjectDetail();
+    });
+    els.btnProjForceConfirm.addEventListener("click", function () {
+      if (!state.selectedProjectSlug) return;
+      handleStopProjectLocal("force", state.selectedProjectSlug);
+    });
+    els.btnConsoleTabLog.addEventListener("click", function () {
+      state.projectConsoleTab = "runner-log";
+      renderProjectConsoleTabs();
+    });
+    els.btnConsoleTabEvents.addEventListener("click", function () {
+      state.projectConsoleTab = "live-events";
+      renderProjectConsoleTabs();
+    });
+
+    // Zero idle background polling: pause immediately when window hides/blurs to hidden
+    document.addEventListener("visibilitychange", function () {
+      if (isProjectsPollingEligible()) {
+        refreshProjectsView({ forceOverview: false, silent: true });
+        syncProjectsPolling();
+      } else {
+        stopProjectsPolling();
+      }
+    });
+    window.addEventListener("blur", function () {
+      if (document.visibilityState !== "visible" || document.hidden) {
+        stopProjectsPolling();
+      }
+    });
+    window.addEventListener("pagehide", stopProjectsPolling);
+    window.addEventListener("focus", function () {
+      if (isProjectsPollingEligible()) {
+        syncProjectsPolling();
+      }
     });
 
     // İstatistikler
