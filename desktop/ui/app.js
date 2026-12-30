@@ -38,6 +38,9 @@
     qrRemainingSecs: 0,
     qrCountdownTimer: null,
     watchRoots: [],
+    watchRootSummaries: new Map(),
+    watchRootSummariesLoaded: false,
+    watchRootSummariesRequestId: 0,
     deepseekLedgerPaths: [],
     commandApprovals: [],
     statsRange: "all",
@@ -396,6 +399,106 @@
     }
   }
 
+  function extractFolderBasename(folderPath) {
+    const cleaned = String(folderPath || "")
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "");
+    if (!cleaned) return "";
+    const idx = cleaned.lastIndexOf("/");
+    return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+  }
+
+  function buildWatchRootStatusDisplay(folderPath) {
+    const summary = state.watchRootSummaries.get(
+      normalizePathForCompare(folderPath)
+    );
+    if (!summary) {
+      return {
+        tone: "is-muted",
+        text: state.watchRootSummariesLoaded
+          ? "Keşif durumu bekleniyor"
+          : "Taranıyor…",
+      };
+    }
+
+    if (!summary.exists) {
+      return {
+        tone: "is-red",
+        text: "Klasör bulunamadı",
+      };
+    }
+
+    const names = Array.isArray(summary.project_names)
+      ? summary.project_names
+          .map(function (n) {
+            return String(n || "").trim();
+          })
+          .filter(Boolean)
+      : [];
+    const count = Number(summary.project_count) || 0;
+
+    if (summary.direct_project) {
+      const directName = names[0] || extractFolderBasename(folderPath) || "proje";
+      return {
+        tone: "is-green",
+        text: "Doğrudan proje • " + directName,
+      };
+    }
+
+    if (count > 0) {
+      let namesText = names.join(", ");
+      if (count > names.length && namesText) {
+        namesText += "…";
+      }
+      return {
+        tone: "is-green",
+        text: namesText
+          ? String(count) + " proje • " + namesText
+          : String(count) + " proje",
+      };
+    }
+
+    return {
+      tone: "is-amber",
+      text: "0 proje — proje kökü (.git, .vergil.yaml, package.json vb.) bulunamadı",
+    };
+  }
+
+  async function refreshWatchRootSummaries(options) {
+    const opts = options || {};
+    const explicitRoots = Array.isArray(opts.watchRoots)
+      ? opts.watchRoots
+      : null;
+    const reqId = ++state.watchRootSummariesRequestId;
+
+    try {
+      const args = explicitRoots ? { watchRoots: explicitRoots } : undefined;
+      const items = await invokeIpc("list_watch_root_summaries", args);
+      if (reqId !== state.watchRootSummariesRequestId) {
+        return;
+      }
+      const nextMap = new Map();
+      if (Array.isArray(items)) {
+        items.forEach(function (item) {
+          if (item && typeof item.path === "string") {
+            nextMap.set(normalizePathForCompare(item.path), item);
+          }
+        });
+      }
+      state.watchRootSummaries = nextMap;
+      state.watchRootSummariesLoaded = true;
+      renderAllWatchRoots();
+    } catch (err) {
+      if (reqId !== state.watchRootSummariesRequestId) {
+        return;
+      }
+      if (!opts.silent) {
+        showToast(formatError(err), "error");
+      }
+    }
+  }
+
   function renderWatchRootsList(listEl, emptyEl, countEl, instantSave) {
     const roots = state.watchRoots;
     countEl.textContent = String(roots.length);
@@ -412,12 +515,34 @@
 
     roots.forEach(function (folderPath, index) {
       const li = document.createElement("li");
-      li.className = "flat-row";
+      li.className = "flat-row folder-row";
+
+      const infoEl = document.createElement("div");
+      infoEl.className = "folder-info";
 
       const pathEl = document.createElement("span");
       pathEl.className = "folder-path mono";
       pathEl.textContent = folderPath;
       pathEl.title = folderPath;
+
+      const statusDisplay = buildWatchRootStatusDisplay(folderPath);
+      const statusEl = document.createElement("div");
+      statusEl.className = "folder-status " + statusDisplay.tone;
+
+      const dotEl = document.createElement("span");
+      dotEl.className = "folder-status-dot";
+      dotEl.setAttribute("aria-hidden", "true");
+
+      const statusTextEl = document.createElement("span");
+      statusTextEl.className = "folder-status-text";
+      statusTextEl.textContent = statusDisplay.text;
+      statusTextEl.title = statusDisplay.text;
+
+      statusEl.appendChild(dotEl);
+      statusEl.appendChild(statusTextEl);
+
+      infoEl.appendChild(pathEl);
+      infoEl.appendChild(statusEl);
 
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
@@ -428,7 +553,7 @@
         handleRemoveWatchRoot(index, instantSave);
       });
 
-      li.appendChild(pathEl);
+      li.appendChild(infoEl);
       li.appendChild(removeBtn);
       listEl.appendChild(li);
     });
@@ -484,6 +609,11 @@
           fromSettingsTab: false,
           successMessage: "Klasör eklendi ve kaydedildi.",
         });
+      } else {
+        await refreshWatchRootSummaries({
+          silent: true,
+          watchRoots: nextRoots,
+        });
       }
     } catch (err) {
       showToast(formatError(err), "error");
@@ -505,6 +635,11 @@
       await saveSettingsPayload(input, {
         fromSettingsTab: false,
         successMessage: "Klasör listeden kaldırıldı.",
+      });
+    } else {
+      await refreshWatchRootSummaries({
+        silent: true,
+        watchRoots: nextRoots,
       });
     }
   }
@@ -1136,7 +1271,11 @@
       state.appState = updatedState;
       state.statsLoaded = false;
       populateSettingsForm(updatedState);
-      await Promise.all([refreshP2pStatus(true), refreshCommandApprovals(true)]);
+      await Promise.all([
+        refreshP2pStatus(true),
+        refreshCommandApprovals(true),
+        refreshWatchRootSummaries({ silent: true }),
+      ]);
       renderRailStatus();
 
       if (fromSettingsTab) {
@@ -1455,6 +1594,7 @@
         refreshAppState(),
         refreshP2pStatus(true),
         refreshCommandApprovals(true),
+        refreshWatchRootSummaries({ silent: true }),
       ];
       if (!isInitial && state.activeTab === "stats") {
         tasks.push(refreshStats(state.statsRange));
@@ -1680,6 +1820,7 @@
       if (state.appState) {
         populateSettingsForm(state.appState);
         setSettingsFeedback("", null);
+        refreshWatchRootSummaries({ silent: true });
         showToast("Kaydedilmemiş değişiklikler geri alındı.", "info");
       }
     });

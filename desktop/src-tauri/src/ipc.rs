@@ -15,7 +15,9 @@ use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::collectors::projects::{validate_slug_syntax, DiscoveredProject, ProjectCollector};
+use crate::collectors::projects::{
+    validate_slug_syntax, DiscoveredProject, ProjectCollector, WatchRootSummary,
+};
 use crate::collectors::stats::{StatsCollector, StatsError, StatsResponse, VALID_RANGES};
 use crate::command_approvals::{
     format_argv_preview, format_relative_cwd_display, parse_vergil_yaml_runner, ApprovalStatus,
@@ -223,6 +225,33 @@ pub struct ProjectCommandApprovalDto {
     pub sha256: String,
     pub sha256_short: String,
     pub status: String,
+}
+
+pub type WatchRootSummaryDto = WatchRootSummary;
+
+/// Summarize every configured `watch_root` using `ProjectCollector`'s shared discovery rule.
+pub fn list_watch_root_summaries_for_config(cfg: &VergilConfig) -> Vec<WatchRootSummaryDto> {
+    let collector = ProjectCollector::new(Arc::new(cfg.clone()), Arc::new(Local::now));
+    collector.summarize_watch_roots()
+}
+
+/// Summarize explicit `watch_roots` overrides (e.g. unsaved Settings draft) or `cfg.watch_roots`
+/// using `ProjectCollector`'s shared discovery rule.
+pub fn list_watch_root_summaries_with_overrides(
+    cfg: &VergilConfig,
+    watch_roots: Option<Vec<String>>,
+) -> Vec<WatchRootSummaryDto> {
+    let Some(raw_roots) = watch_roots else {
+        return list_watch_root_summaries_for_config(cfg);
+    };
+    let mut effective = cfg.clone();
+    effective.watch_roots = raw_roots
+        .into_iter()
+        .map(|raw| raw.trim().to_string())
+        .filter(|trimmed| !trimmed.is_empty())
+        .map(|trimmed| config::expand_path(&trimmed))
+        .collect();
+    list_watch_root_summaries_for_config(&effective)
 }
 
 fn build_command_approval_dto(
@@ -634,6 +663,20 @@ pub async fn revoke_p2p_peer(
     let updated = revoke_p2p_peer_from_manager(&p2p_manager, &trimmed).await?;
     logging::info(format!("Revoked P2P peer authorization: {trimmed}"));
     Ok(updated)
+}
+
+/// Local-only IPC command: inspect each `watch_root` using `ProjectCollector`'s shared
+/// discovery rule and return existence, direct-project flag, project count, and up to 5 names.
+#[tauri::command]
+pub async fn list_watch_root_summaries(
+    watch_roots: Option<Vec<String>>,
+) -> Result<Vec<WatchRootSummaryDto>, String> {
+    tokio::task::spawn_blocking(move || {
+        let cfg = config::load_config(None).unwrap_or_default();
+        list_watch_root_summaries_with_overrides(&cfg, watch_roots)
+    })
+    .await
+    .map_err(|err| format!("İzlenen klasör özeti alınamadı: {err}"))
 }
 
 /// Local-only IPC command: scan `watch_roots` for `.vergil.yaml` `start_cmd` runners and
@@ -1333,5 +1376,105 @@ mod tests {
         assert_eq!(after_revoke[0].status, "pending");
 
         manager.shutdown().await;
+    }
+
+    #[test]
+    fn watch_root_summaries_report_missing_direct_empty_and_multi_project_roots() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+
+        // 1. Non-existent directory
+        let missing_dir = tmp.path().join("does-not-exist");
+
+        // 2. Direct project directory (package.json without .git, plus src/ subdir)
+        let direct_proj = tmp.path().join("single-app");
+        fs::create_dir_all(direct_proj.join("src")).expect("mkdir direct_proj/src");
+        fs::write(direct_proj.join("package.json"), "{}\n").expect("write package.json");
+
+        // 3. Existing directory with 0 projects (only plain/ empty subdir)
+        let empty_workspace = tmp.path().join("empty-workspace");
+        fs::create_dir_all(empty_workspace.join("plain")).expect("mkdir plain");
+
+        // 4. Parent workspace with 7 projects (names capped at 5) + plain subdir skipped
+        let multi_workspace = tmp.path().join("multi-workspace");
+        fs::create_dir_all(multi_workspace.join("plain")).expect("mkdir multi plain");
+        for idx in 1..=7 {
+            let proj_dir = multi_workspace.join(format!("proj-{idx:02}"));
+            fs::create_dir_all(&proj_dir).expect("mkdir proj");
+            if idx % 3 == 0 {
+                fs::create_dir_all(proj_dir.join(".git")).expect("mkdir .git");
+            } else if idx % 2 == 0 {
+                fs::write(proj_dir.join("Cargo.toml"), "[package]\nname = \"x\"\n")
+                    .expect("write Cargo.toml");
+            } else {
+                fs::write(proj_dir.join(".vergil.yaml"), "agent: demo\n")
+                    .expect("write .vergil.yaml");
+            }
+        }
+
+        let cfg = VergilConfig {
+            watch_roots: vec![
+                missing_dir.clone(),
+                direct_proj.clone(),
+                empty_workspace.clone(),
+                multi_workspace.clone(),
+            ],
+            ..VergilConfig::default()
+        };
+
+        let summaries = list_watch_root_summaries_for_config(&cfg);
+        assert_eq!(summaries.len(), 4);
+
+        // Missing root
+        assert_eq!(
+            summaries[0].path,
+            missing_dir.to_string_lossy().replace('\\', "/")
+        );
+        assert!(!summaries[0].path.contains('\\'));
+        assert!(!summaries[0].exists);
+        assert!(!summaries[0].direct_project);
+        assert_eq!(summaries[0].project_count, 0);
+        assert!(summaries[0].project_names.is_empty());
+
+        // Direct project root
+        assert_eq!(
+            summaries[1].path,
+            direct_proj.to_string_lossy().replace('\\', "/")
+        );
+        assert!(summaries[1].exists);
+        assert!(summaries[1].direct_project);
+        assert_eq!(summaries[1].project_count, 1);
+        assert_eq!(summaries[1].project_names, vec!["single-app"]);
+
+        // Empty workspace (0 projects)
+        assert_eq!(
+            summaries[2].path,
+            empty_workspace.to_string_lossy().replace('\\', "/")
+        );
+        assert!(summaries[2].exists);
+        assert!(!summaries[2].direct_project);
+        assert_eq!(summaries[2].project_count, 0);
+        assert!(summaries[2].project_names.is_empty());
+
+        // Multi-project workspace (7 projects, first 5 names returned)
+        assert_eq!(
+            summaries[3].path,
+            multi_workspace.to_string_lossy().replace('\\', "/")
+        );
+        assert!(summaries[3].exists);
+        assert!(!summaries[3].direct_project);
+        assert_eq!(summaries[3].project_count, 7);
+        assert_eq!(
+            summaries[3].project_names,
+            vec!["proj-01", "proj-02", "proj-03", "proj-04", "proj-05"]
+        );
+
+        // Override mode (used by unsaved Settings draft)
+        let override_summaries = list_watch_root_summaries_with_overrides(
+            &cfg,
+            Some(vec![direct_proj.to_string_lossy().into_owned()]),
+        );
+        assert_eq!(override_summaries.len(), 1);
+        assert!(override_summaries[0].direct_project);
+        assert_eq!(override_summaries[0].project_names, vec!["single-app"]);
     }
 }

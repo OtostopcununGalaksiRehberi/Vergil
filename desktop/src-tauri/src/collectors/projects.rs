@@ -22,7 +22,7 @@ use walkdir::WalkDir;
 use crate::command_approvals::{
     parse_vergil_yaml_runner, ApprovalStatus, CommandApprovalStore,
 };
-use crate::config::{expand_path, VergilConfig};
+use crate::config::{expand_path, ModulesConfig, VergilConfig};
 
 use super::adapters::{
     AdapterContext, AdapterExternalDirs, AdapterRegistry, AgentMetric, AgentSnapshot,
@@ -42,6 +42,7 @@ pub const STOP_MD_PREVIEW_CHARS: usize = 300;
 pub const RUNNER_LOG_REL_PATH: &str = ".verify/ralph/vergil-runner.log";
 pub const MANAGED_RUNNER_REL_PATH: &str = ".vergil/managed-runner.json";
 pub const MANAGED_RUNNER_LOG_REL_PATH: &str = ".vergil/vergil-runner.log";
+pub const WATCH_ROOT_SUMMARY_NAME_LIMIT: usize = 5;
 const MAX_RUN_TAIL_BYTES: u64 = 1024 * 1024;
 static MANAGED_RUNNER_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -50,6 +51,23 @@ const BMAD_COMMON_PATHS: &[&str] = &[
     "_bmad-output/implementation-artifacts/sprint-status.yaml",
     "docs/sprint-status.yaml",
     ".bmad/sprint-status.yaml",
+];
+
+const LOCAL_PROJECT_MANIFEST_FILES: &[&str] = &[
+    ".vergil.yaml",
+    "Cargo.toml",
+    "package.json",
+    "pyproject.toml",
+    "requirements.txt",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "CMakeLists.txt",
+    "Makefile",
+    "pubspec.yaml",
+    "composer.json",
+    "Gemfile",
 ];
 
 #[cfg(windows)]
@@ -128,6 +146,47 @@ impl ProjectError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectMarkers {
+    pub has_git: bool,
+    pub bmad_file: Option<PathBuf>,
+    pub ralph_dir: Option<PathBuf>,
+    pub has_local_marker: bool,
+}
+
+impl ProjectMarkers {
+    pub fn is_project(&self) -> bool {
+        self.has_git
+            || self.bmad_file.is_some()
+            || self.ralph_dir.is_some()
+            || self.has_local_marker
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredRootEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub markers: ProjectMarkers,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchRootScan {
+    pub exists: bool,
+    pub direct_project: bool,
+    pub resolved_root: PathBuf,
+    pub projects: Vec<DiscoveredRootEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WatchRootSummary {
+    pub path: String,
+    pub exists: bool,
+    pub direct_project: bool,
+    pub project_count: usize,
+    pub project_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredProject {
     pub slug: String,
     pub name: String,
@@ -144,8 +203,10 @@ impl DiscoveredProject {
             "ralph"
         } else if self.bmad_file.is_some() {
             "bmad"
-        } else {
+        } else if self.has_git {
             "git"
+        } else {
+            "local"
         }
     }
 }
@@ -555,6 +616,234 @@ fn find_sprint_status(project_dir: &Path, ignore_dirs: &HashSet<String>) -> Opti
     }
 
     None
+}
+
+fn has_local_project_marker(dir: &Path) -> bool {
+    for rel in LOCAL_PROJECT_MANIFEST_FILES {
+        let candidate = dir.join(rel);
+        if candidate.is_file() && is_within_root(&candidate, dir) {
+            return true;
+        }
+    }
+
+    let vergil_state = dir.join(".vergil").join("state.json");
+    if vergil_state.is_file() && is_within_root(&vergil_state, dir) {
+        return true;
+    }
+
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            if (ext.eq_ignore_ascii_case("sln") || ext.eq_ignore_ascii_case("csproj"))
+                && is_within_root(&path, dir)
+            {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn find_direct_root_sprint_status(dir: &Path, modules: &ModulesConfig) -> Option<PathBuf> {
+    for rel in BMAD_COMMON_PATHS {
+        let candidate = dir.join(rel);
+        if !(candidate.is_file() && is_within_root(&candidate, dir)) {
+            continue;
+        }
+        // Avoid mistaking a parent workspace folder for a BMAD project when a child
+        // project happens to be named `docs/` and carries its own project markers.
+        if rel.contains('/') {
+            if let Some(first_comp) = Path::new(rel).components().next() {
+                let seg = first_comp.as_os_str().to_string_lossy();
+                if !seg.starts_with('.') && seg != "_bmad-output" {
+                    let child_dir = dir.join(first_comp.as_os_str());
+                    let child_has_git = modules.git && child_dir.join(".git").exists();
+                    let child_has_ralph =
+                        modules.ralph && child_dir.join(".verify").join("ralph").is_dir();
+                    if child_has_git || child_has_ralph || has_local_project_marker(&child_dir) {
+                        continue;
+                    }
+                }
+            }
+        }
+        return Some(candidate);
+    }
+    None
+}
+
+fn detect_project_markers_inner(
+    dir: &Path,
+    modules: &ModulesConfig,
+    ignore_dirs: &HashSet<String>,
+    direct_watch_root: bool,
+) -> ProjectMarkers {
+    let has_git = modules.git && dir.join(".git").exists();
+
+    let ralph_candidate = dir.join(".verify").join("ralph");
+    let ralph_dir = if modules.ralph
+        && ralph_candidate.is_dir()
+        && is_within_root(&ralph_candidate, dir)
+    {
+        Some(ralph_candidate)
+    } else {
+        None
+    };
+
+    let has_local_marker = has_local_project_marker(dir);
+
+    let bmad_file = if modules.bmad {
+        if !direct_watch_root || has_git || ralph_dir.is_some() || has_local_marker {
+            find_sprint_status(dir, ignore_dirs)
+        } else {
+            find_direct_root_sprint_status(dir, modules)
+        }
+    } else {
+        None
+    };
+
+    ProjectMarkers {
+        has_git,
+        bmad_file,
+        ralph_dir,
+        has_local_marker,
+    }
+}
+
+/// Detect whether `dir` is a project root via high-priority markers
+/// (`.verify/ralph`, depth <= 3 `sprint-status.yaml`, `.git`) or local markers
+/// (`.vergil.yaml`, `.vergil/state.json`, and standard project manifests).
+pub fn detect_project_markers(
+    dir: &Path,
+    modules: &ModulesConfig,
+    ignore_dirs: &HashSet<String>,
+) -> ProjectMarkers {
+    detect_project_markers_inner(dir, modules, ignore_dirs, false)
+}
+
+fn canonical_dedup_key(path: &Path) -> String {
+    let resolved = resolve_non_strict(path);
+    let normalized = resolved.to_string_lossy().replace('\\', "/");
+    let trimmed = if normalized.len() > 1 {
+        normalized.trim_end_matches('/')
+    } else {
+        normalized.as_str()
+    };
+    #[cfg(windows)]
+    {
+        trimmed.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        trimmed.to_string()
+    }
+}
+
+/// Shared single-`watch_root` discovery logic used by both `ProjectCollector::scan`
+/// and `ProjectCollector::summarize_watch_roots`.
+pub fn discover_watch_root(
+    root: &Path,
+    modules: &ModulesConfig,
+    ignore_dirs: &HashSet<String>,
+) -> WatchRootScan {
+    let resolved_root = resolve_non_strict(root);
+    if !resolved_root.is_dir() {
+        return WatchRootScan {
+            exists: false,
+            direct_project: false,
+            resolved_root,
+            projects: Vec::new(),
+        };
+    }
+
+    // 1. Check the watch_root itself first: if it is a direct project root, register it
+    //    as a single project and do NOT descend into its subdirectories (`src/`, `app/`, etc.).
+    let root_markers = detect_project_markers_inner(&resolved_root, modules, ignore_dirs, true);
+    if root_markers.is_project() {
+        if let Some(name) = resolved_root
+            .file_name()
+            .or_else(|| root.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| validate_slug_syntax(n).is_ok())
+        {
+            return WatchRootScan {
+                exists: true,
+                direct_project: true,
+                resolved_root: resolved_root.clone(),
+                projects: vec![DiscoveredRootEntry {
+                    name,
+                    path: resolved_root,
+                    markers: root_markers,
+                }],
+            };
+        }
+    }
+
+    // 2. Otherwise treat watch_root as a parent workspace folder and scan 1st-level children.
+    let Ok(read_dir) = fs::read_dir(&resolved_root) else {
+        return WatchRootScan {
+            exists: true,
+            direct_project: false,
+            resolved_root,
+            projects: Vec::new(),
+        };
+    };
+
+    let mut entries: Vec<PathBuf> = read_dir.flatten().map(|e| e.path()).collect();
+    entries.sort_by(|a, b| {
+        let an = a
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let bn = b
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        an.cmp(&bn)
+    });
+
+    let mut projects = Vec::new();
+    for entry in entries {
+        let Some(name_os) = entry.file_name() else {
+            continue;
+        };
+        let name = name_os.to_string_lossy().into_owned();
+        if ignore_dirs.contains(&name) || name.starts_with('.') {
+            continue;
+        }
+        if !entry.is_dir() {
+            continue;
+        }
+
+        let resolved_entry = resolve_non_strict(&entry);
+        if !is_within_root(&resolved_entry, &resolved_root) {
+            continue;
+        }
+
+        let markers = detect_project_markers(&resolved_entry, modules, ignore_dirs);
+        if !markers.is_project() {
+            continue;
+        }
+
+        projects.push(DiscoveredRootEntry {
+            name,
+            path: resolved_entry,
+            markers,
+        });
+    }
+
+    WatchRootScan {
+        exists: true,
+        direct_project: false,
+        resolved_root,
+        projects,
+    }
 }
 
 pub(crate) fn read_text_utf8_sig_lossy(path: &Path) -> Result<String, std::io::Error> {
@@ -1897,70 +2186,21 @@ impl ProjectCollector {
 
         let mut ordered: Vec<DiscoveredProject> = Vec::new();
         let mut by_slug: HashMap<String, DiscoveredProject> = HashMap::new();
+        let mut seen_paths: HashSet<String> = HashSet::new();
 
         for root in &self.config.watch_roots {
-            let resolved_root = resolve_non_strict(root);
-            if !resolved_root.is_dir() {
+            let root_scan = discover_watch_root(root, modules, &ignore);
+            if !root_scan.exists {
                 continue;
             }
-            let Ok(read_dir) = fs::read_dir(&resolved_root) else {
-                continue;
-            };
 
-            let mut entries: Vec<PathBuf> = read_dir.flatten().map(|e| e.path()).collect();
-            entries.sort_by(|a, b| {
-                let an = a
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                let bn = b
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                an.cmp(&bn)
-            });
-
-            for entry in entries {
-                let Some(name_os) = entry.file_name() else {
-                    continue;
-                };
-                let name = name_os.to_string_lossy().into_owned();
-                if ignore.contains(&name) || name.starts_with('.') {
-                    continue;
-                }
-                if !entry.is_dir() {
+            for entry in root_scan.projects {
+                let dedup_key = canonical_dedup_key(&entry.path);
+                if !seen_paths.insert(dedup_key) {
                     continue;
                 }
 
-                let resolved_entry = resolve_non_strict(&entry);
-                if !is_within_root(&resolved_entry, &resolved_root) {
-                    continue;
-                }
-
-                let has_git = modules.git && resolved_entry.join(".git").exists();
-                let bmad_file = if modules.bmad {
-                    find_sprint_status(&resolved_entry, &ignore)
-                } else {
-                    None
-                };
-                let ralph_candidate = resolved_entry.join(".verify").join("ralph");
-                let ralph_dir = if modules.ralph
-                    && ralph_candidate.is_dir()
-                    && is_within_root(&ralph_candidate, &resolved_entry)
-                {
-                    Some(ralph_candidate)
-                } else {
-                    None
-                };
-                let vergil_yaml_candidate = resolved_entry.join(".vergil.yaml");
-                let has_vergil_yaml = vergil_yaml_candidate.is_file()
-                    && is_within_root(&vergil_yaml_candidate, &resolved_entry);
-
-                if !(has_git || bmad_file.is_some() || ralph_dir.is_some() || has_vergil_yaml) {
-                    continue;
-                }
-
-                let base_slug = name.clone();
+                let base_slug = entry.name.clone();
                 let mut slug = base_slug.clone();
                 let mut suffix = 2usize;
                 while by_slug.contains_key(&slug) {
@@ -1970,12 +2210,12 @@ impl ProjectCollector {
 
                 let project = DiscoveredProject {
                     slug: slug.clone(),
-                    name,
-                    path: resolved_entry,
-                    root: resolved_root.clone(),
-                    has_git,
-                    bmad_file,
-                    ralph_dir,
+                    name: entry.name,
+                    path: entry.path,
+                    root: root_scan.resolved_root.clone(),
+                    has_git: entry.markers.has_git,
+                    bmad_file: entry.markers.bmad_file,
+                    ralph_dir: entry.markers.ralph_dir,
                 };
                 by_slug.insert(slug, project.clone());
                 ordered.push(project);
@@ -1986,6 +2226,34 @@ impl ProjectCollector {
         cache.by_slug = by_slug;
         cache.last_scan_at = Some(now);
         ordered
+    }
+
+    /// Summarize each configured `watch_root` using the exact same discovery rule as `scan`.
+    pub fn summarize_watch_roots(&self) -> Vec<WatchRootSummary> {
+        let ignore: HashSet<String> = self.config.ignore_dirs.iter().cloned().collect();
+        let modules = &self.config.modules;
+
+        self.config
+            .watch_roots
+            .iter()
+            .map(|root| {
+                let root_scan = discover_watch_root(root, modules, &ignore);
+                let project_names = root_scan
+                    .projects
+                    .iter()
+                    .take(WATCH_ROOT_SUMMARY_NAME_LIMIT)
+                    .map(|p| p.name.clone())
+                    .collect();
+
+                WatchRootSummary {
+                    path: root.to_string_lossy().replace('\\', "/"),
+                    exists: root_scan.exists,
+                    direct_project: root_scan.direct_project,
+                    project_count: root_scan.projects.len(),
+                    project_names,
+                }
+            })
+            .collect()
     }
 
     /// Resolve `{slug}` strictly against scanned `watch_roots` whitelist.
@@ -4874,5 +5142,189 @@ stop_cmd:
         // Start must also be rejected for invalid .vergil.yaml
         let start_err = collector.execute_start("drift-app").unwrap_err();
         assert_eq!(start_err.status_code(), 403);
+    }
+
+    #[test]
+    fn direct_watch_root_project_discovered_as_single_project_without_descending() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 1. Direct project with `.git` and nested `src/` (even containing a manifest)
+        let git_direct = tmp.path().join("direct-git");
+        fs::create_dir_all(git_direct.join(".git")).unwrap();
+        fs::create_dir_all(git_direct.join("src")).unwrap();
+        fs::write(git_direct.join("src").join("package.json"), "{}\n").unwrap();
+        fs::create_dir_all(git_direct.join("docs")).unwrap();
+
+        // 2. Direct project with `.vergil.yaml` (no `.git`) and `src/`
+        let yaml_direct = tmp.path().join("direct-yaml");
+        fs::create_dir_all(yaml_direct.join("src")).unwrap();
+        fs::write(yaml_direct.join(".vergil.yaml"), "agent: custom\n").unwrap();
+
+        // 3. Direct project with `package.json` (no `.git`) and `src/`
+        let pkg_direct = tmp.path().join("direct-node");
+        fs::create_dir_all(pkg_direct.join("src")).unwrap();
+        fs::write(pkg_direct.join("package.json"), "{\"name\":\"direct-node\"}\n").unwrap();
+        fs::write(pkg_direct.join("src").join("Cargo.toml"), "[package]\nname=\"nested\"\n").unwrap();
+
+        // 4. Direct project with `.vergil/state.json` (no `.git`) and `src/`
+        let state_direct = tmp.path().join("direct-state");
+        fs::create_dir_all(state_direct.join(".vergil")).unwrap();
+        fs::create_dir_all(state_direct.join("src")).unwrap();
+        fs::write(
+            state_direct.join(".vergil").join("state.json"),
+            r#"{"state":"IDLE"}"#,
+        )
+        .unwrap();
+
+        for (root, expected_slug, expected_tier) in [
+            (&git_direct, "direct-git", "git"),
+            (&yaml_direct, "direct-yaml", "local"),
+            (&pkg_direct, "direct-node", "local"),
+            (&state_direct, "direct-state", "local"),
+        ] {
+            let cfg = base_config(vec![root.clone()]);
+            let collector = make_collector(
+                cfg,
+                Arc::new(Mutex::new(10.0)),
+                fixed_now("2026-12-29T10:00:00+03:00"),
+                noop_inspector(),
+                noop_git(),
+                noop_kill(),
+                noop_spawn(1),
+            );
+
+            let scanned = collector.scan(true);
+            assert_eq!(
+                scanned.len(),
+                1,
+                "expected single direct project for {:?}, got {:?}",
+                root,
+                scanned.iter().map(|p| &p.slug).collect::<Vec<_>>()
+            );
+            assert_eq!(scanned[0].slug, expected_slug);
+            assert_eq!(scanned[0].name, expected_slug);
+            assert_eq!(scanned[0].tier(), expected_tier);
+            assert_eq!(scanned[0].path, resolve_non_strict(root));
+            assert!(scanned.iter().all(|p| p.slug != "src"));
+        }
+    }
+
+    #[test]
+    fn parent_watch_root_discovers_local_manifest_and_vergil_projects_and_skips_plain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = tmp.path().join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+
+        // Local projects without `.git`
+        let cargo_proj = workspace.join("cargo-local");
+        fs::create_dir_all(&cargo_proj).unwrap();
+        fs::write(cargo_proj.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+        let yaml_proj = workspace.join("yaml-local");
+        fs::create_dir_all(&yaml_proj).unwrap();
+        fs::write(yaml_proj.join(".vergil.yaml"), "agent: worker\n").unwrap();
+
+        let state_proj = workspace.join("state-local");
+        fs::create_dir_all(state_proj.join(".vergil")).unwrap();
+        fs::write(
+            state_proj.join(".vergil").join("state.json"),
+            r#"{"state":"IDLE"}"#,
+        )
+        .unwrap();
+
+        let csproj_dir = workspace.join("dotnet-local");
+        fs::create_dir_all(&csproj_dir).unwrap();
+        fs::write(csproj_dir.join("Sample.csproj"), "<Project />\n").unwrap();
+
+        let sln_dir = workspace.join("solution-local");
+        fs::create_dir_all(&sln_dir).unwrap();
+        fs::write(sln_dir.join("Workspace.sln"), "Microsoft Visual Studio Solution File\n")
+            .unwrap();
+
+        // Git + Cargo.toml -> tier stays "git"
+        let git_proj = workspace.join("git-and-cargo");
+        fs::create_dir_all(git_proj.join(".git")).unwrap();
+        fs::write(git_proj.join("Cargo.toml"), "[package]\nname = \"git-demo\"\n").unwrap();
+
+        // Plain empty directory and directory with non-project file -> skipped
+        fs::create_dir_all(workspace.join("plain")).unwrap();
+        fs::create_dir_all(workspace.join("notes")).unwrap();
+        fs::write(workspace.join("notes").join("todo.txt"), "not a project\n").unwrap();
+
+        let cfg = base_config(vec![workspace]);
+        let collector = make_collector(
+            cfg,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-29T10:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+
+        let scanned = collector.scan(true);
+        let summary: Vec<(&str, &str)> = scanned
+            .iter()
+            .map(|p| (p.slug.as_str(), p.tier()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("cargo-local", "local"),
+                ("dotnet-local", "local"),
+                ("git-and-cargo", "git"),
+                ("solution-local", "local"),
+                ("state-local", "local"),
+                ("yaml-local", "local"),
+            ]
+        );
+    }
+
+    #[test]
+    fn canonical_deduplication_prevents_duplicate_when_parent_and_child_both_watched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = tmp.path().join("workspace");
+        let demo_app = workspace.join("demo-app");
+        let other_app = workspace.join("other-app");
+
+        fs::create_dir_all(demo_app.join(".git")).unwrap();
+        fs::create_dir_all(&other_app).unwrap();
+        fs::write(other_app.join("package.json"), "{}\n").unwrap();
+
+        // Order 1: parent first, then child directly
+        let cfg_parent_first = base_config(vec![workspace.clone(), demo_app.clone()]);
+        let collector_1 = make_collector(
+            cfg_parent_first,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-29T10:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+        let slugs_1: Vec<String> = collector_1
+            .scan(true)
+            .into_iter()
+            .map(|p| p.slug)
+            .collect();
+        assert_eq!(slugs_1, vec!["demo-app", "other-app"]);
+
+        // Order 2: child first, then parent
+        let cfg_child_first = base_config(vec![demo_app.clone(), workspace.clone()]);
+        let collector_2 = make_collector(
+            cfg_child_first,
+            Arc::new(Mutex::new(10.0)),
+            fixed_now("2026-12-29T10:00:00+03:00"),
+            noop_inspector(),
+            noop_git(),
+            noop_kill(),
+            noop_spawn(1),
+        );
+        let slugs_2: Vec<String> = collector_2
+            .scan(true)
+            .into_iter()
+            .map(|p| p.slug)
+            .collect();
+        assert_eq!(slugs_2, vec!["demo-app", "other-app"]);
     }
 }

@@ -35,6 +35,7 @@ pub fn run() {
             ipc::get_p2p_status,
             ipc::issue_p2p_pairing_qr,
             ipc::revoke_p2p_peer,
+            ipc::list_watch_root_summaries,
             ipc::list_project_command_approvals,
             ipc::approve_project_command,
             ipc::revoke_project_command,
