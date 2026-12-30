@@ -28,22 +28,22 @@ flowchart LR
     B <-->|"Mutually Authenticated Ed25519 QUIC<br/>Direct UDP / Encrypted n0 Relay"| C["Android App + 4x2 Glance Widget<br/>(Kotlin Compose + UniFFI Rust Core)"]
 ```
 
-## Key Features (v3.0)
+## Key Features (v3.1)
 
 | Area | Capabilities |
 | :--- | :--- |
-| **Pure Rust + Tauri 2 Desktop** | Single-binary desktop console (`vergil.exe`) with zero Python/Node runtime dependencies, native OS folder picker (`+ Klasör Seç`), left-rail navigation console, 3 tactile permission switches (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), system tray background mode, single-instance lock, optional startup on login, and a local **Stats** tab. |
-| **`AgentAdapter` Engine (6 Built-in Adapters)** | Passive zero-config detection across real AI coding agents in strict priority order: **`VergilYaml`** (`.vergil.yaml` / `.vergil/state.json`), **`Claude Code`** (`claude` CLI + bounded JSONL tail), **`Antigravity`** (`agy` CLI + session metadata), **`Codex`** (`codex` CLI + session JSONL), **`Cline / Roo Code`** (VS Code extension tasks), and **`Generic CLI`** (`aider`, `opencode`, `goose`, `gemini` + 300s file-activity fallback). |
+| **Pure Rust + Tauri 2 Desktop & Live `Projeler` Tab** | Single-binary desktop console (`vergil.exe`) with zero Python/Node runtime dependencies, left-rail navigation console, live **`Projeler`** tab backed by a shared state cache, live `vergil-runner.log` tail + event stream, local Start/Stop controls, 3 tactile permission switches (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), single-instance lock, optional startup on login, and system tray mode with **zero background scanning overhead** while minimized to tray. |
+| **Smart Project Discovery & `AgentAdapter` Engine** | Direct single-project folder support in `watch_roots` (`+ Klasör Seç`), manifest-first project discovery (`.vergil.yaml`, `Cargo.toml`, `package.json`, etc.) before `.git`, instant per-folder project counts, and 6 built-in passive `AgentAdapter` modules in strict priority order: **`VergilYaml`**, **`Claude Code`**, **`Antigravity`**, **`Codex CLI`**, **`Cline / Roo Code`**, and **`Generic CLI`** (`opencode`, `aider`, `goose`, `gemini` + 300s file-activity fallback). |
 | **Zero-Config P2P QR Pairing & Revocation** | 2-minute single-use SVG QR pairing (`pair_token` verified in constant time) establishes mutual Ed25519 trust between Desktop and Android. Paired devices appear in the console and can be revoked in one click. |
-| **SHA-256 Approved `.vergil.yaml` Start & PID Stop** | Optional `.vergil.yaml` declarative metadata and `start_cmd` (`argv` arrays only, shell wrappers rejected, project-scoped `cwd`). Remote start stays fail-closed until the user approves the command's canonical **SHA-256** fingerprint on desktop. `stop_cmd` is unsupported/ignored; stopping uses OS PID + start-time verification. See **[AGENT_SETUP.md](AGENT_SETUP.md)** (or use the desktop's one-click **"Ajan Kurulum Promptunu Kopyala"** button). |
-| **Quotas & Usage Telemetry** | Antigravity quota bars and local session statistics (`7d`, `30d`, `all`), plus DeepSeek API balance tracking with configurable `usage_ledger_paths` discovery. |
+| **SHA-256 Approved `.vergil.yaml`, PID Stop & Idempotent Setup** | Optional `.vergil.yaml` declarative metadata and `start_cmd` (`argv` arrays only, shell wrappers rejected, project-scoped `cwd`). Remote start stays fail-closed until the user approves the command's canonical **SHA-256** fingerprint on desktop. `stop_cmd` is unsupported/ignored; stopping uses OS PID + start-time verification via `.vergil/managed-runner.json`. Includes an idempotent, state-aware two-branch AI agent setup flow in **[AGENT_SETUP.md](AGENT_SETUP.md)** (and the desktop's one-click **"Ajan Kurulum Promptunu Kopyala"** button). |
+| **Quotas & Local Token Stats (5 Agents + DeepSeek)** | Antigravity quota bars and automatic machine-wide local token statistics (`7d`, `30d`, `all`) across **5 coding agents** — **Antigravity**, **Claude Code**, **Codex CLI**, **Cline** (Desktop SQLite + VS Code), and **OpenCode** (`opencode.db` SQLite) — plus DeepSeek API balance & `usage_ledger_paths` tracking (only agents with recorded usage are shown). |
 | **Native Android P2P Client & 4x2 Widget** | Pure P2P Jetpack Compose app (`vergil.apk`) powered by `vergil-mobile-ffi` (UniFFI + `iroh`), 1-scan QR pairing, and a 4x2 Glance home screen widget for at-a-glance project states and quotas. |
 
 ---
 
 ## Security Highlights
 
-Vergil v3.0 is **zero-exposure** and **fail-closed** by design (full specification in [SECURITY.md](SECURITY.md)):
+Vergil v3.1 is **zero-exposure** and **fail-closed** by design (full specification in [SECURITY.md](SECURITY.md)):
 
 1. **Mutually Authenticated `iroh` QUIC P2P:** Every connection uses Ed25519 peer identities (`vergil/rpc/3` ALPN) with end-to-end TLS 1.3 encryption even when traversing n0 relays. No HTTP server or public port is opened.
 2. **120s Single-Use Pairing & Instant Drop:** Unauthorized peers are closed immediately (`401 UNAUTHORIZED`) before a single RPC byte is read. Pairing tokens live strictly in memory for 120 seconds, are checked via `subtle::ConstantTimeEq`, and are consumed on first use.
@@ -61,9 +61,9 @@ No accounts, no third-party VPN apps, no port forwarding, and no code compilatio
 
 1. Download the latest **`vergil.exe`** from [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) and place it in a permanent folder (e.g. `C:\Tools\Vergil\`).
 2. Launch **`vergil.exe`**. The P2P node starts automatically in the background:
-   - Click **`+ Klasör Seç`** to add your project folder(s).
+   - Click **`+ Klasör Seç`** to add a workspace root or a single project folder directly (with instant per-folder project counts).
    - Click **`Eşleştirme QR'ı Üret (2 dk)`** in the right focus panel to generate a single-use pairing QR code.
-   - *(Optional)* Click **`Ajan Kurulum Promptunu Kopyala`** or point any AI coding agent to [`AGENT_SETUP.md`](AGENT_SETUP.md) to add custom `.vergil.yaml` cards or approved `start_cmd` definitions.
+   - *(Optional)* Click **`Ajan Kurulum Promptunu Kopyala`** or point any AI coding agent to [`AGENT_SETUP.md`](AGENT_SETUP.md) for the idempotent, state-aware setup flow.
 3. Closing the window minimizes Vergil to the **system tray** while keeping the P2P node active. Use the **Ayarlar** tab to manage remote permissions, `.vergil.yaml` SHA-256 command approvals, DeepSeek thresholds, and Windows autostart.
 
 #### Windows SmartScreen Note
@@ -96,7 +96,7 @@ For reliable background widget updates, exempt Vergil from aggressive battery re
 
 ## Optional Agent Integration (`.vergil.yaml`)
 
-Zero-config passive monitoring works out of the box. For custom project metrics or desktop-approved remote `start_cmd` execution, see the machine-readable specification in **[`AGENT_SETUP.md`](AGENT_SETUP.md)** and configuration options in **[`config.example.yaml`](config.example.yaml)**.
+Zero-config passive monitoring and local token stats for all 5 agents work out of the box. For idempotent AI agent setup (automatically detecting fresh vs. existing installations), custom project metrics, or desktop-approved `start_cmd` definitions, see the machine-readable specification in **[`AGENT_SETUP.md`](AGENT_SETUP.md)** and configuration options in **[`config.example.yaml`](config.example.yaml)**.
 
 ---
 

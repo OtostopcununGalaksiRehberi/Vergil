@@ -1,6 +1,6 @@
 [package]
 name = "vergil-protocol"
-version = "3.0.0"
+version = "3.1.0"
 description = "Shared RPC protocol and framing for Vergil v3 P2P transport"
 authors = ["Vergil"]
 edition = "2021"

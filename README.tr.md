@@ -28,22 +28,22 @@ flowchart LR
     B <-->|"Çift Yönlü Ed25519 QUIC<br/>Doğrudan UDP / Şifreli n0 Röle"| C["Android Uygulaması + 4x2 Glance Widget<br/>(Kotlin Compose + UniFFI Rust Çekirdeği)"]
 ```
 
-## Temel Özellikler (v3.0)
+## Temel Özellikler (v3.1)
 
 | Alan | Yetenekler |
 | :--- | :--- |
-| **Saf Rust + Tauri 2 Masaüstü** | Python veya Node.js gerektirmeyen tek dosya yürütülebilir konsol (`vergil.exe`), yerel klasör seçici (`+ Klasör Seç`), sol raylı gezinme konsolu, 3 dokunsal izin anahtarı (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), sistem tepsisinde arka plan çalışması, tek-örnek kilidi, oturum açılışında başlatma ve yerel **İstatistikler** sekmesi. |
-| **`AgentAdapter` Motoru (6 Yerleşik Adaptör)** | Gerçek AI kodlama ajanlarını sıfır kurulumla öncelik sırasına göre pasif algılar: **`VergilYaml`** (`.vergil.yaml` / `.vergil/state.json`), **`Claude Code`** (`claude` CLI + sınırlı JSONL kuyruğu), **`Antigravity`** (`agy` CLI + oturum verileri), **`Codex`** (`codex` CLI + oturum JSONL), **`Cline / Roo Code`** (VS Code eklenti görevleri) ve **`Generic CLI`** (`aider`, `opencode`, `goose`, `gemini` + 300 sn dosya etkinliği). |
+| **Saf Rust + Tauri 2 Masaüstü & Canlı `Projeler` Sekmesi** | Python veya Node.js gerektirmeyen tek dosya yürütülebilir konsol (`vergil.exe`), sol raylı gezinme konsolu, paylaşımlı durum önbelleğine sahip canlı **`Projeler`** sekmesi, canlı `vergil-runner.log` kuyruğu + olay akışı ve yerel Başlat/Durdur kontrolleri, 3 dokunsal izin anahtarı (`Log Akışı`, `Başlatma İzni`, `Durdurma İzni`), tek-örnek kilidi, oturum açılışında başlatma ve sistem tepsisindeyken **sıfır arka plan tarama yükü** ile arka plan çalışması. |
+| **Akıllı Proje Keşfi & `AgentAdapter` Motoru** | Doğrudan tek proje klasörü ekleme desteği (`+ Klasör Seç`), `.git` öncesi proje manifestleri (`.vergil.yaml`, `Cargo.toml`, `package.json` vb.) ile keşif, klasör başına anlık proje sayısı ve öncelik sırasına göre pasif algılama yapan 6 yerleşik adaptör: **`VergilYaml`**, **`Claude Code`**, **`Antigravity`**, **`Codex CLI`**, **`Cline / Roo Code`** ve **`Generic CLI`** (`opencode`, `aider`, `goose`, `gemini` + 300 sn dosya etkinliği). |
 | **2 dk Tek Kullanımlık QR Eşleştirme & İptal** | Sabit zamanlı doğrulanan 2 dakikalık tek kullanımlık SVG QR kodu ile Masaüstü ve Android arasında çift yönlü Ed25519 güveni kurulur. Eşli cihazlar konsoldan tek tıkla iptal (`Yetkiyi Kaldır`) edilebilir. |
-| **SHA-256 Masaüstü Onaylı `.vergil.yaml` & PID Durdurma** | İsteğe bağlı `.vergil.yaml` ile özel kart metrikleri ve `start_cmd` (`argv` dizisi zorunlu, kabuk sarıcıları yasak, proje içi `cwd`). Uzaktan başlatma, kullanıcı masaüstünde komutun **SHA-256** parmak izini onaylamadan asla çalışmaz. `stop_cmd` desteklenmez/yoksayılır; durdurma yalnızca OS PID + başlangıç zamanı doğrulamasıyla yapılır. Ayrıntılar için **[AGENT_SETUP.md](AGENT_SETUP.md)** (veya masaüstündeki tek tıkla **"Ajan Kurulum Promptunu Kopyala"** butonu). |
-| **Kota & Kullanım Telemetrisi** | Antigravity kota çubukları ve yerel oturum istatistikleri (`7g`, `30g`, `tümü`), ayrıca yapılandırılabilir `usage_ledger_paths` taramasıyla DeepSeek API bakiye ve maliyet takibi. |
+| **SHA-256 Onaylı `.vergil.yaml`, PID Durdurma & İdempotent Kurulum** | İsteğe bağlı `.vergil.yaml` ile özel kart metrikleri ve `start_cmd` (`argv` dizisi zorunlu, kabuk sarıcıları yasak, proje içi `cwd`). Uzaktan başlatma, kullanıcı masaüstünde komutun **SHA-256** parmak izini onaylamadan asla çalışmaz. `stop_cmd` desteklenmez/yoksayılır; durdurma `.vergil/managed-runner.json` üzerinden OS PID + başlangıç zamanı doğrulamasıyla yapılır. Durum-farkında iki dallı idempotent AI ajan kurulumu için **[AGENT_SETUP.md](AGENT_SETUP.md)** (veya masaüstündeki tek tıkla **"Ajan Kurulum Promptunu Kopyala"** butonu). |
+| **Kota & 5 Ajan Yerel Token İstatistikleri** | Antigravity kota çubukları ve **5 kodlama ajanı** için otomatik yerel token istatistikleri (`7g`, `30g`, `tümü`) — **Antigravity**, **Claude Code**, **Codex CLI**, **Cline** (Desktop SQLite + VS Code) ve **OpenCode** (`opencode.db` SQLite) — ayrıca DeepSeek API bakiye ve `usage_ledger_paths` takibi (yalnızca kullanımı olan ajan kartları görünür). |
 | **Android Saf P2P İstemci & 4x2 Widget** | `vergil-mobile-ffi` (UniFFI + `iroh`) destekli saf P2P Jetpack Compose uygulaması (`vergil.apk`), tek taramalı QR eşleştirme ve telefon ana ekranından tek bakışta proje/kota özeti sunan 4x2 Glance widget. |
 
 ---
 
 ## Güvenlik Özeti
 
-Vergil v3.0 **sıfır port maruziyeti** ve **fail-closed** ilkeleriyle tasarlanmıştır (tam şartname için [SECURITY.md](SECURITY.md)):
+Vergil v3.1 **sıfır port maruziyeti** ve **fail-closed** ilkeleriyle tasarlanmıştır (tam şartname için [SECURITY.md](SECURITY.md)):
 
 1. **Çift Yönlü Ed25519 `iroh` QUIC P2P:** Tüm trafik `vergil/rpc/3` ALPN üzerinde uçtan uca şifrelidir; n0 röleleri düz metin veriyi göremez ve hiçbir HTTP/TCP portu açılmaz.
 2. **120 sn Tek Kullanımlık Eşleştirme & Anında Düşürme:** Yetkisiz peer bağlantıları tek bayt RPC okunmadan `401 UNAUTHORIZED` koduyla anında kapatılır. Eşleştirme jetonu yalnızca bellekte 120 saniye yaşar, `subtle::ConstantTimeEq` ile doğrulanır ve ilk kullanımda tüketilir.
@@ -61,9 +61,9 @@ Hesap oluşturmanıza, harici VPN uygulaması kurmanıza, port yönlendirmenize 
 
 1. [**GitHub Releases**](https://github.com/OtostopcununGalaksiRehberi/Vergil/releases/latest) sayfasından en güncel **`vergil.exe`** dosyasını indirip kalıcı bir klasöre (ör. `C:\Tools\Vergil\`) taşıyın.
 2. **`vergil.exe`** dosyasını açın. P2P düğümü otomatik olarak başlar:
-   - **`+ Klasör Seç`** butonuyla izlenecek proje klasörlerinizi ekleyin.
+   - **`+ Klasör Seç`** butonuyla üst çalışma klasörlerinizi veya doğrudan tek bir proje klasörünü ekleyin (klasör başına anlık proje sayısı gösterilir).
    - Sağ odak panelindeki **`Eşleştirme QR'ı Üret (2 dk)`** butonuna basıp tek kullanımlık QR kodu üretin.
-   - *(Opsiyonel)* Projeye özel kart metrikleri veya onaylı `start_cmd` eklemek için **`Ajan Kurulum Promptunu Kopyala`** butonunu kullanın veya AI ajanınıza [`AGENT_SETUP.md`](AGENT_SETUP.md) dosyasını gösterin.
+   - *(Opsiyonel)* İdempotent, durum-farkında AI ajan kurulumu için **`Ajan Kurulum Promptunu Kopyala`** butonunu kullanın veya AI ajanınıza [`AGENT_SETUP.md`](AGENT_SETUP.md) dosyasını gösterin.
 3. Pencereyi kapattığınızda Vergil **sistem tepsisinde** arka planda P2P bağlantısını canlı tutar. Uzaktan izinler, `.vergil.yaml` SHA-256 komut onayları, DeepSeek eşikleri ve Windows başlangıç ayarı için **Ayarlar** sekmesini kullanın.
 
 #### Windows SmartScreen Notu
@@ -96,7 +96,7 @@ Widget'ın arka planda kesintisiz güncellenmesi için Vergil'e pil kısıtlamas
 
 ## İsteğe Bağlı Ajan Entegrasyonu (`.vergil.yaml`)
 
-Sıfır kurulumlu pasif izleme ek ayar olmadan çalışır. Özel proje metrikleri veya masaüstü SHA-256 onaylı uzaktan `start_cmd` tanımlamak için makine-dostu **[`AGENT_SETUP.md`](AGENT_SETUP.md)** rehberine ve tüm yerel ayarlar için **[`config.example.yaml`](config.example.yaml)** dosyasına bakabilirsiniz.
+Sıfır kurulumlu pasif izleme ve 5 ajan için yerel token istatistikleri ek ayar olmadan çalışır. Durum-farkında idempotent AI ajan kurulumu (ilk kurulum ve mevcut kurulum ayrımı), özel proje metrikleri veya masaüstü SHA-256 onaylı `start_cmd` tanımlamak için makine-dostu **[`AGENT_SETUP.md`](AGENT_SETUP.md)** rehberine ve tüm yerel ayarlar için **[`config.example.yaml`](config.example.yaml)** dosyasına bakabilirsiniz.
 
 ---
 

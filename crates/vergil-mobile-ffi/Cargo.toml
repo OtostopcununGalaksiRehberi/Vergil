@@ -1,6 +1,6 @@
 [package]
 name = "vergil-mobile-ffi"
-version = "3.0.0"
+version = "3.1.0"
 description = "UniFFI + iroh mobile P2P client bridge for Vergil v3"
 authors = ["Vergil"]
 edition = "2021"
